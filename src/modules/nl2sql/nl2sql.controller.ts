@@ -1,0 +1,144 @@
+import { Request, Response } from 'express';
+import { nl2sqlRequestSchema, nl2sqlFeedbackSchema } from './nl2sql.schema.js';
+import { asyncHandler } from '@utils/async-handler.js';
+import { config } from '@config/index.js';
+import { HttpError } from '@utils/http-error.js';
+import { OrchestratorAgent } from './ai/orchestrator.js';
+import { logger } from '@utils/logger.js';
+import { db } from '@db/connection.js';
+import { sql } from 'drizzle-orm';
+import { NL2SQLEventPublisher } from '../../queues/nl2sql-publisher.js';
+import { AuthRequest } from '../../core/middleware/auth.js';
+
+export class NL2SQLController {
+  private orchestrator: OrchestratorAgent;
+  private eventPublisher: NL2SQLEventPublisher;
+
+  constructor() {
+    this.orchestrator = new OrchestratorAgent();
+    this.eventPublisher = new NL2SQLEventPublisher();
+  }
+
+  /**
+   * POST /api/v1/nl2sql/query
+   * Convert natural language to SQL and execute (AI-powered)
+   */
+  query = asyncHandler(async (req: Request, res: Response) => {
+    // Check if feature is enabled
+    if (!config.features.nl2sql) {
+      throw new HttpError(503, 'FEATURE_DISABLED', 'NL2SQL feature is disabled');
+    }
+
+    // Validate input
+    const validationResult = nl2sqlRequestSchema.safeParse(req.body);
+    if (!validationResult.success) {
+      throw new HttpError(400, 'VALIDATION_ERROR', validationResult.error.errors[0].message);
+    }
+
+    const { query } = validationResult.data;
+    const authReq = req as AuthRequest;
+    const workspaceId = authReq.user?.workspaceId;
+    const userId = authReq.user?.userId;
+
+    if (!workspaceId) {
+      throw new HttpError(401, 'MISSING_WORKSPACE', 'Workspace ID not found in token');
+    }
+
+    logger.info({ workspaceId, userId, query }, 'Processing AI NL2SQL query');
+
+    // Execute through Orchestrator (handles Cache, Intent, RAG, and AI generation)
+    const result = await this.orchestrator.execute({
+      query,
+      workspaceId,
+      userId: userId || 'anonymous',
+    });
+
+    res.json({
+      success: true,
+      data: result.data,
+      sql: result.sql,
+      explanation: result.explanation,
+      suggestions: result.suggestions,
+      metadata: {
+        cacheHit: result.cacheHit,
+        cacheType: result.cacheType,
+        latencyMs: result.latencyMs,
+        fallbackUsed: result.fallbackUsed,
+        tokenCount: result.tokenCount,
+      }
+    });
+  });
+
+  /**
+   * POST /api/v1/nl2sql/feedback
+   * Submit feedback for a query result (thumbs up/down)
+   */
+  submitFeedback = asyncHandler(async (req: Request, res: Response) => {
+    if (!config.features.nl2sql) {
+      throw new HttpError(503, 'FEATURE_DISABLED', 'NL2SQL feature is disabled');
+    }
+
+    const validationResult = nl2sqlFeedbackSchema.safeParse(req.body);
+    if (!validationResult.success) {
+      throw new HttpError(400, 'VALIDATION_ERROR', validationResult.error.errors[0].message);
+    }
+
+    const { traceId, helpful, correction, feedbackType } = validationResult.data;
+    const authReq = req as AuthRequest;
+    const workspaceId = authReq.user?.workspaceId;
+    const userId = authReq.user?.userId;
+
+    logger.info({ traceId, workspaceId, userId, helpful, correction }, 'Received NL2SQL feedback');
+
+    if (!workspaceId) {
+      throw new HttpError(401, 'MISSING_WORKSPACE', 'Workspace ID not found in token');
+    }
+
+    // Publish feedback event to RabbitMQ for processing
+    await this.eventPublisher.logFeedback(workspaceId, userId || 'anonymous', traceId, {
+      helpful,
+      correction,
+      feedbackType: feedbackType || (helpful ? 'thumbs_up' : 'thumbs_down'),
+    });
+
+    // If thumbs up and we have the original query, add to examples
+    if (helpful) {
+      try {
+        // Fetch the original query from analytics
+        const analyticsResult = await db.execute(sql`
+          SELECT natural_query, generated_sql
+          FROM nl2sql_analytics
+          WHERE trace_id = ${traceId}
+          LIMIT 1
+        `);
+
+        const row = analyticsResult[0] as { natural_query: string; generated_sql: string } | undefined;
+        if (row && row.natural_query && row.generated_sql) {
+          // Use ExampleRetriever to ensure embeddings are generated
+          const { ExampleRetriever } = await import('./ai/example-retriever.js');
+          const exampleRetriever = new ExampleRetriever();
+          
+          await exampleRetriever.addExample(
+            null, // Global example
+            row.natural_query,
+            row.generated_sql,
+            'Automatically added via positive user feedback',
+            false // Not verified yet
+          );
+
+          logger.info({ traceId }, 'Positive feedback added to examples with embeddings');
+        }
+      } catch (error) {
+        const err = error instanceof Error ? error : new Error(String(error));
+        logger.warn({ traceId, error: err.message }, 'Failed to add example from feedback');
+      }
+    }
+
+    res.json({
+      success: true,
+      message: 'Feedback recorded successfully',
+    });
+  });
+}
+
+export const nl2sqlController = new NL2SQLController();
