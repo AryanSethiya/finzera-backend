@@ -1,0 +1,60 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build
+dist/
+build/
+*.tsbuildinfo
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Testing
+coverage/
+
+# Database
+*.db
+*.sqlite
+
+# Drizzle
+drizzle/meta/
+!drizzle/0000_snapshot.json
+
+# Temporary
+tmp/
+temp/
+
+# Claude Code
+.claude/
+
+# Development/Testing
+get-id.ts
+test-ai.ts
+skills.md
+memory/
+
+# Documentation
+docs/
+
+# Package lock (optional - include if you use npm, ignore for pnpm/yarn)
+# package-lock.json
