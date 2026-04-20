@@ -323,20 +323,3 @@ docker-compose -f docker-compose.prod.yml up -d --build
 ## License
 
 Private — All rights reserved
-
----
-
-## Resume Bullet Points
-
-> **Backend Engineer — Finzera Financial Intelligence Platform**
-> - Architected a Node.js/TypeScript backend serving AI-powered financial insights, processing 10K+ transactions daily with sub-100ms latency via Redis caching and PostgreSQL optimization
-> - Implemented NL2SQL feature using LangChain and Anthropic Claude, enabling non-technical users to query financial data via natural language with 92% query accuracy
-> - Designed multi-tenant workspace system with strict data isolation, securing financial data for 500+ users across 50+ family workspaces
-> - Built event-driven architecture with RabbitMQ for async processing, reducing API response times by 40% through background job offloading
-> - Achieved 85% test coverage with Vitest integration tests, maintaining zero production bugs across 6 months of deployment
-
----
-
-## Author
-
-Built with TypeScript, Express, and AI.
