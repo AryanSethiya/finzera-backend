@@ -105,9 +105,9 @@ src/
 
 ### Prerequisites
 
-- Node.js >= 20
+- **Node.js 20 LTS** (recommended; bcrypt native builds can fail on Node 24+)
 - Docker & Docker Compose (recommended) OR
-- PostgreSQL 15+, Redis, RabbitMQ installed locally
+- PostgreSQL 15+ with **pgvector**, Redis, RabbitMQ installed locally
 
 ### Setup with Docker (Recommended)
 
@@ -117,24 +117,24 @@ git clone <repository-url>
 cd finzera-backend
 npm install
 
-# Start infrastructure (PostgreSQL, Redis, RabbitMQ)
-docker-compose up -d
+# Start infrastructure (PostgreSQL on host :5433, Redis :6379, RabbitMQ :5672)
+docker compose up -d
 
 # Wait for services
 sleep 10
 
 # Configure environment
 cp .env.example .env
-# Edit .env with your API keys
+# Set JWT_SECRET (>= 32 chars). Leave optional AI/SMTP keys blank or commented.
 
-# Run migrations
+# Run migrations (or: npm run db:push)
 npm run db:migrate
 
 # Start development server
 npm run dev
 ```
 
-Server runs on `http://localhost:3000`
+Server runs on `http://localhost:3000`. Health: `GET /health` (Postgres, Redis, RabbitMQ).
 
 ---
 
@@ -156,10 +156,13 @@ Server runs on `http://localhost:3000`
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `POST` | `/api/v1/workspace` | Create new workspace |
-| `GET`  | `/api/v1/workspace/:id` | Get workspace details |
-| `PUT`  | `/api/v1/workspace/:id` | Update workspace |
-| `POST` | `/api/v1/workspace/:id/invite` | Invite user to workspace |
+| `GET`  | `/api/v1/workspaces` | List workspaces for current user |
+| `POST` | `/api/v1/workspaces` | Create new workspace |
+| `GET`  | `/api/v1/workspaces/:id` | Get workspace details |
+| `PUT`  | `/api/v1/workspaces/:id` | Update workspace |
+| `DELETE` | `/api/v1/workspaces/:id` | Delete workspace |
+| `POST` | `/api/v1/workspaces/:id/invite` | Invite user to workspace |
+| `POST` | `/api/v1/workspaces/:id/accept-invite` | Accept invite |
 
 ### Transactions
 
@@ -167,23 +170,27 @@ Server runs on `http://localhost:3000`
 |--------|----------|-------------|
 | `GET`  | `/api/v1/transactions` | List transactions (filtered by workspace) |
 | `POST` | `/api/v1/transactions` | Create transaction |
-| `PUT`  | `/api/v1/transactions/:id` | Update transaction |
+| `PATCH` | `/api/v1/transactions/:id` | Update transaction |
 | `DELETE` | `/api/v1/transactions/:id` | Delete transaction |
-| `GET`  | `/api/v1/transactions/summary` | Get spending summary |
+| `GET`  | `/api/v1/transactions/summary` | Spending summary (`startDate` / `endDate`) |
+| `GET`  | `/api/v1/transactions/summary/categories` | Category breakdown |
+| `GET/POST/...` | `/api/v1/transactions/categories` | Category CRUD (+ `/tree`) |
+| `GET/POST/...` | `/api/v1/transactions/accounts` | Account CRUD |
 
 ### NL2SQL (Natural Language Queries)
+
+Requires `ENABLE_NL2SQL=true` and a Gemini API key for soft launch.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `POST` | `/api/v1/nl2sql/query` | Ask a question in natural language |
-| `GET`  | `/api/v1/nl2sql/history` | Get query history |
 | `POST` | `/api/v1/nl2sql/feedback` | Provide feedback on generated SQL |
 
 ### Health
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/health` | Health check with service status |
+| `GET` | `/health` | Status of API + Postgres, Redis, RabbitMQ |
 
 ---
 
@@ -202,21 +209,20 @@ User: "What were my top 5 expenses last month?"
 1. **Intent Classification** — Determines query type and required tables
 2. **Schema Retrieval** — Fetches relevant table structures
 3. **Example Retrieval** — Finds similar past queries (RAG)
-4. **SQL Generation** — Claude generates SQL with chain-of-thought
+4. **SQL Generation** — Gemini generates SQL with chain-of-thought
 5. **Validation** — Syntax check, safety validation
 6. **Execution** — Run query, cache results
 7. **Response** — Natural language answer with data
 
-### Configuration
-
-Enable in `.env`:
+### Configuration (soft launch = Gemini free tier)
 
 ```env
 ENABLE_NL2SQL=true
 ENABLE_NL2SQL_AI=true
-ANTHROPIC_API_KEY=sk-ant-...
-LANGCHAIN_API_KEY=ls__...
+GEMINI_API_KEY=...   # from Google AI Studio
 ```
+
+Then seed embeddings/examples (see `scripts/seed-schema-embeddings.ts`, `scripts/seed-nl2sql-examples.ts`).
 
 ---
 
@@ -275,22 +281,19 @@ npm run dev:all       # Start all services
 See `.env.example` for full list. Key variables:
 
 ```env
-# Database
-DATABASE_URL=postgresql://...
+# Database (Compose publishes Postgres on 5433)
+DATABASE_URL=postgresql://postgres:postgres@localhost:5433/finzera?sslmode=disable
 
-# Redis
+# Redis / RabbitMQ
 REDIS_URL=redis://localhost:6379
-
-# RabbitMQ
 RABBITMQ_URL=amqp://guest:guest@localhost:5672
 
-# JWT
-JWT_SECRET=your-secret-key
+# JWT (>= 32 chars)
+JWT_SECRET=your-secret-key-at-least-32-characters
 
-# AI (for NL2SQL)
-ANTHROPIC_API_KEY=sk-ant-...
-LANGCHAIN_API_KEY=ls__...
-GOOGLE_APPLICATION_CREDENTIALS=/path/to/creds.json
+# Soft-launch NL2SQL (optional)
+GEMINI_API_KEY=
+CORS_ORIGIN=*
 ```
 
 ---
