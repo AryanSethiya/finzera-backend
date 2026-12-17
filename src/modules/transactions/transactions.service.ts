@@ -1,3 +1,5 @@
+import crypto from 'crypto';
+import { eq } from 'drizzle-orm';
 import { TransactionsRepository } from './transactions.repository.js';
 import {
   CreateCategoryInput,
@@ -11,8 +13,11 @@ import {
 import { errors } from '../../utils/http-error.js';
 import { db } from '../../db/connection.js';
 import type { Category, Account, Transaction } from '../../db/schema/transactions.js';
+import { workspaceSyncHashes } from '../../db/schema/core.js';
 import { AuditService } from '../../core/audit/audit.service.js';
 import { DEFAULT_CATEGORIES } from './transactions.constants.js';
+import { parseTransactionCsv } from './csv-import.js';
+import { invalidateWorkspaceSyncHash } from '../nl2sql/cache/sync-hash.js';
 
 export class TransactionsService {
   private repository: TransactionsRepository;
@@ -341,6 +346,142 @@ export class TransactionsService {
 
     await this.repository.deleteTransaction(transactionId, workspaceId);
     await this.audit.logAction(workspaceId, userId, 'DELETE', 'TRANSACTION', transactionId);
+  }
+
+  // ==================== Import / Bulk ====================
+
+  async importCsv(
+    workspaceId: string,
+    userId: string,
+    input: { csv: string; accountId?: string; currency?: string; skipIfUnchanged?: boolean }
+  ): Promise<{
+    imported: number;
+    failed: number;
+    skipped: boolean;
+    contentHash: string;
+    errors: { row: number; message: string }[];
+    transactionIds: string[];
+  }> {
+    const contentHash = crypto.createHash('sha256').update(input.csv).digest('hex');
+    const skipIfUnchanged = input.skipIfUnchanged !== false;
+
+    if (skipIfUnchanged) {
+      const existing = await db
+        .select()
+        .from(workspaceSyncHashes)
+        .where(eq(workspaceSyncHashes.workspaceId, workspaceId))
+        .limit(1);
+      if (existing[0]?.syncHash === `import:${contentHash}`) {
+        return {
+          imported: 0,
+          failed: 0,
+          skipped: true,
+          contentHash,
+          errors: [],
+          transactionIds: [],
+        };
+      }
+    }
+
+    if (input.accountId) {
+      const account = await this.repository.findAccountById(input.accountId, workspaceId);
+      if (!account) {
+        throw errors.notFound('Account not found', 'ACCOUNT_NOT_FOUND');
+      }
+    }
+
+    const parsed = parseTransactionCsv(input.csv);
+    const categories = await this.repository.findCategoriesByWorkspaceId(workspaceId);
+    const categoryByName = new Map(categories.map((c) => [c.name.toLowerCase(), c.id]));
+
+    const rowErrors = [...parsed.errors];
+    const transactionIds: string[] = [];
+
+    for (const row of parsed.rows) {
+      try {
+        const categoryId = row.categoryName
+          ? categoryByName.get(row.categoryName.toLowerCase())
+          : undefined;
+        if (row.categoryName && !categoryId) {
+          rowErrors.push({ row: row.rowNumber, message: `Unknown category: ${row.categoryName}` });
+          continue;
+        }
+
+        const accountId = row.accountId || input.accountId;
+        const created = await this.createTransaction(workspaceId, userId, {
+          accountId,
+          categoryId,
+          amount: row.amount,
+          currency: row.currency || input.currency || 'USD',
+          type: row.type,
+          description: row.description,
+          merchant: row.merchant,
+          date: row.date,
+          notes: row.notes,
+        });
+        transactionIds.push(created.id);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        rowErrors.push({ row: row.rowNumber, message });
+      }
+    }
+
+    if (transactionIds.length > 0) {
+      // Stamp import content hash for idempotent re-imports (also busts NL2SQL cache)
+      await db
+        .insert(workspaceSyncHashes)
+        .values({
+          workspaceId,
+          syncHash: `import:${contentHash}`,
+          lastTransactionCount: transactionIds.length,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: workspaceSyncHashes.workspaceId,
+          set: {
+            syncHash: `import:${contentHash}`,
+            lastTransactionCount: transactionIds.length,
+            updatedAt: new Date(),
+          },
+        });
+    }
+
+    return {
+      imported: transactionIds.length,
+      failed: rowErrors.length,
+      skipped: false,
+      contentHash,
+      errors: rowErrors,
+      transactionIds,
+    };
+  }
+
+  async bulkCreateTransactions(
+    workspaceId: string,
+    userId: string,
+    items: CreateTransactionInput[]
+  ): Promise<{
+    created: Transaction[];
+    errors: { index: number; message: string }[];
+  }> {
+    const created: Transaction[] = [];
+    const errors: { index: number; message: string }[] = [];
+
+    for (let i = 0; i < items.length; i++) {
+      try {
+        const tx = await this.createTransaction(workspaceId, userId, items[i]);
+        created.push(tx);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        errors.push({ index: i, message });
+      }
+    }
+
+    if (created.length > 0) {
+      await invalidateWorkspaceSyncHash(workspaceId);
+    }
+
+    return { created, errors };
   }
 
   // ==================== Summary/Analytics ====================

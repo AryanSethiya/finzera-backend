@@ -28,6 +28,10 @@ router.get('/summary', controller.getTransactionSummary);
 router.get('/summary/general', controller.getTransactionSummary);
 router.get('/summary/categories', controller.getCategorySummary);
 
+// ==================== Import / Bulk ====================
+router.post('/import', controller.importCsv);
+router.post('/bulk', controller.bulkCreateTransactions);
+
 // ==================== Transactions ====================
 // These are currently mounted under /transactions in app.ts,
 // so these paths are relative to that.

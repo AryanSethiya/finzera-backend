@@ -174,6 +174,8 @@ Server runs on `http://localhost:3000`. Health: `GET /health` (Postgres, Redis, 
 | `DELETE` | `/api/v1/transactions/:id` | Delete transaction |
 | `GET`  | `/api/v1/transactions/summary` | Spending summary (`startDate` / `endDate`) |
 | `GET`  | `/api/v1/transactions/summary/categories` | Category breakdown |
+| `POST` | `/api/v1/transactions/import` | CSV import (`{ csv, accountId? }`) |
+| `POST` | `/api/v1/transactions/bulk` | Bulk create (up to 500 rows) |
 | `GET/POST/...` | `/api/v1/transactions/categories` | Category CRUD (+ `/tree`) |
 | `GET/POST/...` | `/api/v1/transactions/accounts` | Account CRUD |
 

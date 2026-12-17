@@ -9,6 +9,8 @@ import {
   createTransactionSchema,
   updateTransactionSchema,
   getTransactionsQuerySchema,
+  importCsvSchema,
+  bulkCreateTransactionsSchema,
 } from './transactions.schema.js';
 import { asyncHandler } from '../../utils/async-handler.js';
 import { NL2SQLCacheManager } from '../nl2sql/cache/cache-manager.js';
@@ -231,6 +233,49 @@ export const deleteTransaction = asyncHandler(async (req: AuthRequest, res: Resp
   await NL2SQLCacheManager.purgeWorkspace(req.user.workspaceId);
   
   res.status(200).json({ message: 'Transaction deleted successfully' });
+});
+
+// ==================== Import / Bulk ====================
+
+export const importCsv = asyncHandler(async (req: AuthRequest, res: Response) => {
+  if (!req.user?.workspaceId) {
+    res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
+    return;
+  }
+
+  const input = importCsvSchema.parse(req.body);
+  const result = await transactionsService.importCsv(req.user.workspaceId, req.user.userId, input);
+
+  if (result.imported > 0) {
+    await NL2SQLCacheManager.purgeWorkspace(req.user.workspaceId);
+  }
+
+  res.status(result.skipped ? 200 : 201).json(result);
+});
+
+export const bulkCreateTransactions = asyncHandler(async (req: AuthRequest, res: Response) => {
+  if (!req.user?.workspaceId) {
+    res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
+    return;
+  }
+
+  const input = bulkCreateTransactionsSchema.parse(req.body);
+  const result = await transactionsService.bulkCreateTransactions(
+    req.user.workspaceId,
+    req.user.userId,
+    input.transactions
+  );
+
+  if (result.created.length > 0) {
+    await NL2SQLCacheManager.purgeWorkspace(req.user.workspaceId);
+  }
+
+  res.status(207).json({
+    created: result.created,
+    errors: result.errors,
+    imported: result.created.length,
+    failed: result.errors.length,
+  });
 });
 
 // ==================== Summary/Analytics ====================

@@ -91,6 +91,17 @@ export const getTransactionsQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).default(0),
 });
 
+export const importCsvSchema = z.object({
+  csv: z.string().min(1, 'CSV content is required').max(5_000_000, 'CSV too large'),
+  accountId: z.string().uuid('Invalid account ID').optional(),
+  currency: currencySchema.optional(),
+  skipIfUnchanged: z.boolean().default(true),
+});
+
+export const bulkCreateTransactionsSchema = z.object({
+  transactions: z.array(createTransactionSchema).min(1).max(500),
+});
+
 // Type exports
 export type CreateCategoryInput = z.infer<typeof createCategorySchema>;
 export type UpdateCategoryInput = z.infer<typeof updateCategorySchema>;
