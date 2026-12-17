@@ -15,6 +15,9 @@ router.use(authMiddleware);
 // POST /api/v1/nl2sql/query - Execute natural language query
 router.post('/query', nl2sqlController.query);
 
+// GET /api/v1/nl2sql/history - Recent queries for the workspace
+router.get('/history', nl2sqlController.history);
+
 // POST /api/v1/nl2sql/feedback - Submit feedback for query result
 router.post('/feedback', nl2sqlController.submitFeedback);
 

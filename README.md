@@ -184,6 +184,7 @@ Requires `ENABLE_NL2SQL=true` and a Gemini API key for soft launch.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `POST` | `/api/v1/nl2sql/query` | Ask a question in natural language |
+| `GET`  | `/api/v1/nl2sql/history` | Recent NL2SQL queries for the workspace |
 | `POST` | `/api/v1/nl2sql/feedback` | Provide feedback on generated SQL |
 
 ### Health
@@ -222,7 +223,19 @@ ENABLE_NL2SQL_AI=true
 GEMINI_API_KEY=...   # from Google AI Studio
 ```
 
-Then seed embeddings/examples (see `scripts/seed-schema-embeddings.ts`, `scripts/seed-nl2sql-examples.ts`).
+Then seed embeddings/examples so RAG works:
+
+```bash
+# Requires GEMINI_API_KEY for real embeddings (hash fallback works without it)
+npx tsx scripts/seed-schema-embeddings.ts
+npx tsx scripts/seed-nl2sql-examples.ts
+```
+
+| Flag | Local / soft launch |
+|------|---------------------|
+| `ENABLE_NL2SQL` | `true` to expose query/history/feedback |
+| `ENABLE_NL2SQL_AI` | `true` when using Gemini for generation |
+| `GEMINI_API_KEY` | Google AI Studio free-tier key |
 
 ---
 

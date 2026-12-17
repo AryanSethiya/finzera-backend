@@ -1,12 +1,13 @@
 import { Request, Response } from 'express';
-import { nl2sqlRequestSchema, nl2sqlFeedbackSchema } from './nl2sql.schema.js';
+import { nl2sqlRequestSchema, nl2sqlFeedbackSchema, nl2sqlHistoryQuerySchema } from './nl2sql.schema.js';
 import { asyncHandler } from '@utils/async-handler.js';
 import { config } from '@config/index.js';
 import { HttpError } from '@utils/http-error.js';
 import { OrchestratorAgent } from './ai/orchestrator.js';
 import { logger } from '@utils/logger.js';
 import { db } from '@db/connection.js';
-import { sql } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
+import { nl2sqlAnalytics } from '@db/schema/core.js';
 import { NL2SQLEventPublisher } from '../../queues/nl2sql-publisher.js';
 import { AuthRequest } from '../../core/middleware/auth.js';
 
@@ -75,6 +76,54 @@ export class NL2SQLController {
         fallbackUsed: result.fallbackUsed,
         tokenCount: result.tokenCount,
       }
+    });
+  });
+
+  /**
+   * GET /api/v1/nl2sql/history
+   * List recent NL2SQL queries for the caller's workspace
+   */
+  history = asyncHandler(async (req: Request, res: Response) => {
+    if (!config.features.nl2sql) {
+      throw new HttpError(503, 'FEATURE_DISABLED', 'NL2SQL feature is disabled');
+    }
+
+    const validationResult = nl2sqlHistoryQuerySchema.safeParse(req.query);
+    if (!validationResult.success) {
+      throw new HttpError(400, 'VALIDATION_ERROR', validationResult.error.errors[0].message);
+    }
+
+    const { limit, offset } = validationResult.data;
+    const authReq = req as AuthRequest;
+    const workspaceId = authReq.user?.workspaceId;
+
+    if (!workspaceId) {
+      throw new HttpError(401, 'MISSING_WORKSPACE', 'Workspace ID not found in token');
+    }
+
+    const rows = await db
+      .select({
+        traceId: nl2sqlAnalytics.traceId,
+        naturalQuery: nl2sqlAnalytics.naturalQuery,
+        generatedSql: nl2sqlAnalytics.generatedSql,
+        executionSuccess: nl2sqlAnalytics.executionSuccess,
+        latencyMs: nl2sqlAnalytics.latencyMs,
+        cacheHit: nl2sqlAnalytics.cacheHit,
+        cacheType: nl2sqlAnalytics.cacheType,
+        fallbackUsed: nl2sqlAnalytics.fallbackUsed,
+        errorMessage: nl2sqlAnalytics.errorMessage,
+        createdAt: nl2sqlAnalytics.createdAt,
+      })
+      .from(nl2sqlAnalytics)
+      .where(eq(nl2sqlAnalytics.workspaceId, workspaceId))
+      .orderBy(desc(nl2sqlAnalytics.createdAt))
+      .limit(limit)
+      .offset(offset);
+
+    res.json({
+      success: true,
+      data: rows,
+      pagination: { limit, offset, count: rows.length },
     });
   });
 

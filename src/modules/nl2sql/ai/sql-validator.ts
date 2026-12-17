@@ -128,8 +128,8 @@ export class SQLValidator {
         };
       }
 
-      // STEP 6: Verify workspace filter is present
-      if (!this.hasWorkspaceFilter(transformed.sql)) {
+      // STEP 6: Verify workspace filter is present for this tenant
+      if (!this.hasWorkspaceFilter(transformed.sql, workspaceId)) {
         warnings.push('Workspace filter was automatically added');
       }
 
@@ -277,11 +277,17 @@ export class SQLValidator {
   }
 
   /**
-   * Enforce workspace_id filter on all tables
+   * Enforce workspace_id filter on all tables.
+   * Rejects queries that already filter a different workspace (cross-tenant probe).
    */
   private enforceWorkspaceFilter(query: string, workspaceId: string): string {
-    // Check if workspace_id filter already exists
-    if (this.hasWorkspaceFilter(query)) {
+    const foreignWorkspace = this.findForeignWorkspaceFilter(query, workspaceId);
+    if (foreignWorkspace) {
+      throw new Error(`Cross-tenant workspace filter rejected: ${foreignWorkspace}`);
+    }
+
+    // Check if correct workspace_id filter already exists
+    if (this.hasWorkspaceFilter(query, workspaceId)) {
       return query;
     }
 
@@ -323,9 +329,29 @@ export class SQLValidator {
   }
 
   /**
-   * Check if query has workspace_id filter
+   * Check if query has workspace_id filter for the expected workspace
    */
-  private hasWorkspaceFilter(query: string): boolean {
+  private hasWorkspaceFilter(query: string, workspaceId?: string): boolean {
+    if (workspaceId) {
+      const escaped = workspaceId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(
+        `\\bworkspace_id\\s*=\\s*['"]?${escaped}['"]?\\b`,
+        'i'
+      ).test(query);
+    }
     return /\bworkspace_id\s*=\s*['"]?[0-9a-f-]{36}['"]?\b/i.test(query);
+  }
+
+  /**
+   * Detect workspace_id filters that point at a different tenant
+   */
+  private findForeignWorkspaceFilter(query: string, workspaceId: string): string | null {
+    const matches = query.matchAll(/\bworkspace_id\s*=\s*['"]?([0-9a-f-]{36})['"]?\b/gi);
+    for (const match of matches) {
+      if (match[1].toLowerCase() !== workspaceId.toLowerCase()) {
+        return match[1];
+      }
+    }
+    return null;
   }
 }

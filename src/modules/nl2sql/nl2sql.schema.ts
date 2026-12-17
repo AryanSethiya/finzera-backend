@@ -17,3 +17,10 @@ export const nl2sqlFeedbackSchema = z.object({
 });
 
 export type NL2SQLFeedbackInput = z.infer<typeof nl2sqlFeedbackSchema>;
+
+export const nl2sqlHistoryQuerySchema = z.object({
+  limit: z.coerce.number().int().positive().max(100).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export type NL2SQLHistoryQuery = z.infer<typeof nl2sqlHistoryQuerySchema>;
