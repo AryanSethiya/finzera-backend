@@ -10,6 +10,7 @@ import { logger } from './utils/logger.js';
 import { errorHandler } from './core/middleware/error-handler.js';
 import { apiLimiter } from './core/middleware/rate-limiter.js';
 import { requestId } from './core/middleware/request-id.js';
+import { getHealthReport } from './core/health.js';
 
 // Route imports
 import { authRoutes } from './modules/auth/auth.routes.js';
@@ -44,9 +45,10 @@ export function createApp(): Express {
     genReqId: (req) => (req as any).id || uuidv4(),
   }));
 
-  // Health check endpoint (no auth required)
-  app.get('/health', (_req, res) => {
-    res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  // Health check endpoint (no auth required) — probes Postgres, Redis, RabbitMQ
+  app.get('/health', async (_req, res) => {
+    const report = await getHealthReport();
+    res.status(report.status === 'ok' ? 200 : 503).json(report);
   });
 
   // API routes

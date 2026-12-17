@@ -36,9 +36,7 @@ coverage/
 *.db
 *.sqlite
 
-# Drizzle
-drizzle/meta/
-!drizzle/0000_snapshot.json
+# Drizzle — keep meta/_journal.json tracked so db:migrate works on clone
 
 # Temporary
 tmp/

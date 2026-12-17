@@ -1,0 +1,27 @@
+{
+  "version": "5",
+  "dialect": "pg",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "5",
+      "when": 0,
+      "tag": "0000_puzzling_gwen_stacy",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "5",
+      "when": 1,
+      "tag": "0001_absurd_night_nurse",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 2,
+      "tag": "0002_nl2sql_pgvector",
+      "breakpoints": true
+    }
+  ]
+}

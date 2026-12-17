@@ -18,7 +18,7 @@ services:
         condition: service_healthy
 
   postgres-prod:
-    image: postgres:15-alpine
+    image: pgvector/pgvector:pg15
     container_name: finzera-postgres-prod
     environment:
       POSTGRES_USER: postgres
