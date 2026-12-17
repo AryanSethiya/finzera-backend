@@ -15,6 +15,7 @@
     "db:studio": "drizzle-kit studio",
     "db:push": "drizzle-kit push:pg",
     "test": "vitest run",
+    "test:matrix": "vitest run src/modules/auth/__tests__/auth.matrix.test.ts src/modules/workspace/__tests__/workspace.matrix.test.ts src/modules/transactions/__tests__/transactions.matrix.test.ts src/modules/nl2sql/__tests__/nl2sql.matrix.test.ts src/core/__tests__/health.matrix.test.ts src/modules/nl2sql/ai/__tests__/sql-validator.test.ts src/modules/transactions/__tests__/csv-import.test.ts",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:setup": "./scripts/setup-tests.sh",

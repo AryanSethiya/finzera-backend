@@ -255,8 +255,15 @@ npx tsx scripts/seed-nl2sql-examples.ts
 ## Testing
 
 ```bash
+# Ensure Docker services are up, then create/migrate test DB once:
+# docker compose exec postgres psql -U postgres -c "CREATE DATABASE finzera_test TEMPLATE finzera;"
+# (or: npm run test:setup)
+
 # Run all tests
 npm run test
+
+# Matrix suites only (whitebox + blackbox side by side)
+npx vitest run src/**/*.matrix.test.ts
 
 # Watch mode
 npm run test:watch
@@ -267,9 +274,20 @@ npm run test:coverage
 
 ### Test Architecture
 
-- Integration tests hit real database (test schema)
-- Workspace isolation enforced in all tests
-- RabbitMQ mocked for async operations
+| Style | What it proves | Location |
+|-------|----------------|----------|
+| **Whitebox** | Schemas, services, parsers, validators (internals) | `describe('Whitebox')` in `*.matrix.test.ts` + unit files |
+| **Blackbox** | HTTP status + response contract only | `describe('Blackbox')` in `*.matrix.test.ts` |
+
+Matrix files (one per feature):
+
+- `src/modules/auth/__tests__/auth.matrix.test.ts`
+- `src/modules/workspace/__tests__/workspace.matrix.test.ts`
+- `src/modules/transactions/__tests__/transactions.matrix.test.ts`
+- `src/modules/nl2sql/__tests__/nl2sql.matrix.test.ts`
+- `src/core/__tests__/health.matrix.test.ts`
+
+Also: integration suites under `__tests__/` (legacy E2E), SQL validator + CSV parser unit tests. Tests use `TEST_DATABASE_URL` / `finzera_test` when `NODE_ENV=test`.
 
 ---
 

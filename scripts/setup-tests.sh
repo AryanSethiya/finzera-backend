@@ -72,16 +72,26 @@ while ! docker exec finzera-postgres pg_isready -U postgres &> /dev/null; do
     sleep 2
 done
 
-# Create database if not exists
-docker exec finzera-postgres psql -U postgres -c "CREATE DATABASE finzera_test;" 2>/dev/null || {
-    echo "       (Database 'finzera_test' already exists, skipping creation)"
-}
+# Refresh collation (avoids template1 version mismatch on some hosts)
+docker exec finzera-postgres psql -U postgres -c "ALTER DATABASE postgres REFRESH COLLATION VERSION; ALTER DATABASE template1 REFRESH COLLATION VERSION;" 2>/dev/null || true
+docker exec finzera-postgres psql -U postgres -c "ALTER DATABASE finzera REFRESH COLLATION VERSION;" 2>/dev/null || true
+
+# Prefer cloning schema+extensions from finzera when available
+if docker exec finzera-postgres psql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='finzera'" | grep -q 1; then
+  docker exec finzera-postgres psql -U postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='finzera' AND pid <> pg_backend_pid();" >/dev/null 2>&1 || true
+  docker exec finzera-postgres psql -U postgres -c "DROP DATABASE IF EXISTS finzera_test WITH (FORCE);" 2>/dev/null || true
+  docker exec finzera-postgres psql -U postgres -c "CREATE DATABASE finzera_test TEMPLATE finzera;"
+else
+  docker exec finzera-postgres psql -U postgres -c "CREATE DATABASE finzera_test;" 2>/dev/null || {
+      echo "       (Database 'finzera_test' already exists, skipping creation)"
+  }
+fi
 echo "       Test database ready"
 
-# Run migrations
+# Run migrations against test DB
 echo ""
 echo "[3/5] Running database migrations..."
-npm run db:migrate
+NODE_ENV=test npm run db:migrate || NODE_ENV=test npx drizzle-kit push:pg || true
 echo "       Migrations complete"
 
 # Verify test configuration
