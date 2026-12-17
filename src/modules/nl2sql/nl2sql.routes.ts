@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { nl2sqlController } from './nl2sql.controller.js';
 import { authMiddleware } from '@core/middleware/auth.js';
+import { nl2sqlLimiter } from '@core/middleware/rate-limiter.js';
 
 const router = Router();
 
@@ -13,7 +14,7 @@ const router = Router();
 router.use(authMiddleware);
 
 // POST /api/v1/nl2sql/query - Execute natural language query
-router.post('/query', nl2sqlController.query);
+router.post('/query', nl2sqlLimiter, nl2sqlController.query);
 
 // GET /api/v1/nl2sql/history - Recent queries for the workspace
 router.get('/history', nl2sqlController.history);

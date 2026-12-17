@@ -129,8 +129,38 @@ export class QueueWorker {
       case EmailType.WORKSPACE_INVITATION:
         await this.handleWorkspaceInvitationEmail(payload);
         break;
+      case EmailType.EMAIL_VERIFICATION:
+        await this.handleEmailVerificationEmail(payload);
+        break;
       default:
         logger.warn(`Unknown email type: ${(payload as { type: string }).type}`);
+    }
+  }
+
+  private async handleEmailVerificationEmail(payload: { to: string; token: string }): Promise<void> {
+    const verifyUrl = `${config.app.baseUrl}/verify-email?token=${payload.token}`;
+
+    if (!this.transporter) {
+      this.logDevEmail('EMAIL VERIFICATION', payload.to, `Verify URL: ${verifyUrl}`);
+      return;
+    }
+
+    try {
+      await this.transporter.sendMail({
+        from: config.email.smtp.from,
+        to: payload.to,
+        subject: 'Verify your Finzera email',
+        html: `
+          <h1>Verify your email</h1>
+          <p>Welcome to Finzera. Confirm your address:</p>
+          <a href="${verifyUrl}">${verifyUrl}</a>
+          <p>This link expires in 24 hours.</p>
+        `,
+      });
+      logger.info(`Verification email sent to ${payload.to}`);
+    } catch (error) {
+      logger.error(`Failed to send verification email to ${payload.to}:`, error);
+      throw error;
     }
   }
 

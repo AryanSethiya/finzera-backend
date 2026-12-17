@@ -10,6 +10,7 @@ import { desc, eq, sql } from 'drizzle-orm';
 import { nl2sqlAnalytics } from '@db/schema/core.js';
 import { NL2SQLEventPublisher } from '../../queues/nl2sql-publisher.js';
 import { AuthRequest } from '../../core/middleware/auth.js';
+import { assertNl2sqlQuota } from '../billing/plan-quotas.js';
 
 export class NL2SQLController {
   private orchestrator: OrchestratorAgent | null = null;
@@ -54,7 +55,9 @@ export class NL2SQLController {
       throw new HttpError(401, 'MISSING_WORKSPACE', 'Workspace ID not found in token');
     }
 
-    logger.info({ workspaceId, userId, query }, 'Processing AI NL2SQL query');
+    const quota = await assertNl2sqlQuota(workspaceId);
+
+    logger.info({ workspaceId, userId, query, quota }, 'Processing AI NL2SQL query');
 
     // Execute through Orchestrator (handles Cache, Intent, RAG, and AI generation)
     const result = await this.getOrchestrator().execute({
@@ -75,6 +78,11 @@ export class NL2SQLController {
         latencyMs: result.latencyMs,
         fallbackUsed: result.fallbackUsed,
         tokenCount: result.tokenCount,
+        quota: {
+          plan: quota.plan,
+          used: quota.used + (result.cacheHit ? 0 : 1),
+          limit: quota.limit,
+        },
       }
     });
   });

@@ -47,4 +47,20 @@ export const strictLimiter = rateLimit({
   },
   standardHeaders: true,
   legacyHeaders: false,
+  skip: () => isTest,
+});
+
+/** Soft-launch: tighter limit on NL2SQL to protect Gemini free tier */
+export const nl2sqlLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 10,
+  message: {
+    error: {
+      code: 'RATE_LIMIT_EXCEEDED',
+      message: 'Too many NL2SQL requests, please slow down',
+    },
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => isTest,
 });

@@ -88,6 +88,14 @@ export class EmailQueue {
     });
   }
 
+  async sendEmailVerification(to: string, token: string): Promise<void> {
+    await this.sendEmail({
+      type: EmailType.EMAIL_VERIFICATION,
+      to,
+      token,
+    });
+  }
+
   private async sendEmail(message: EmailMessage): Promise<void> {
     if (!this.channel || !this.connected) {
       logger.warn('RabbitMQ not connected, queuing message in memory...');

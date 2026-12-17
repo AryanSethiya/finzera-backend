@@ -46,6 +46,12 @@ export class AuthService {
     // Seed default categories for the new workspace
     await this.transactionsService.seedWorkspaceCategories(result.workspace.id);
 
+    // Soft-launch: send email verification (non-blocking if queue is down)
+    await this.sendVerificationEmail(result.user.id, result.user.email).catch((err) => {
+      // eslint-disable-next-line no-console
+      console.warn('Failed to queue verification email', err);
+    });
+
     // Generate tokens (including the new workspace)
     const tokens = await this.generateTokens(result.user, result.workspace.id);
 
@@ -187,6 +193,44 @@ export class AuthService {
       throw errors.notFound('User not found', 'USER_NOT_FOUND');
     }
     return this.sanitizeUser(user);
+  }
+
+  async sendVerificationEmail(userId: string, email: string): Promise<void> {
+    const token = jwt.sign(
+      { userId, type: 'email_verify' },
+      config.jwt.secret,
+      { expiresIn: '24h' }
+    );
+    await emailQueue.sendEmailVerification(email, token);
+  }
+
+  async resendVerification(userId: string): Promise<void> {
+    const user = await this.repository.findById(userId);
+    if (!user) {
+      throw errors.notFound('User not found', 'USER_NOT_FOUND');
+    }
+    if (user.isEmailVerified) {
+      return;
+    }
+    await this.sendVerificationEmail(user.id, user.email);
+  }
+
+  async verifyEmail(token: string): Promise<void> {
+    try {
+      const payload = jwt.verify(token, config.jwt.secret) as {
+        userId: string;
+        type: string;
+      };
+      if (payload.type !== 'email_verify') {
+        throw errors.unauthorized('Invalid token type', 'INVALID_TOKEN_TYPE');
+      }
+      await this.repository.updateEmailVerified(payload.userId);
+    } catch (error) {
+      if (error instanceof jwt.JsonWebTokenError || error instanceof jwt.TokenExpiredError) {
+        throw errors.unauthorized('Invalid or expired verification token', 'INVALID_VERIFY_TOKEN');
+      }
+      throw error;
+    }
   }
 
   // Private helpers

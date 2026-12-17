@@ -88,6 +88,15 @@ const envSchema = z.object({
   // Alerting
   SLACK_WEBHOOK_URL: optionalUrl,
   PAGERDUTY_ROUTING_KEY: optionalString,
+
+  // Soft-launch billing / quotas
+  FREE_NL2SQL_PER_DAY: z.coerce.number().int().positive().default(20),
+  PRO_NL2SQL_PER_DAY: z.coerce.number().int().positive().default(500),
+  STRIPE_SECRET_KEY: optionalString,
+  STRIPE_WEBHOOK_SECRET: optionalString,
+  STRIPE_PRICE_PRO: optionalString,
+  BILLING_SUCCESS_URL: z.string().default('http://localhost:3000/billing/success'),
+  BILLING_CANCEL_URL: z.string().default('http://localhost:3000/billing/cancel'),
 });
 
 export type Env = z.infer<typeof envSchema>;

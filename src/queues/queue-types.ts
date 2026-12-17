@@ -9,6 +9,7 @@ export enum QueueName {
 export enum EmailType {
   PASSWORD_RESET = 'password_reset',
   WORKSPACE_INVITATION = 'workspace_invitation',
+  EMAIL_VERIFICATION = 'email_verification',
 }
 
 // Email queue message types
@@ -26,7 +27,13 @@ export interface WorkspaceInvitationEmail {
   workspaceId: string;
 }
 
-export type EmailMessage = PasswordResetEmail | WorkspaceInvitationEmail;
+export interface EmailVerificationEmail {
+  type: EmailType.EMAIL_VERIFICATION;
+  to: string;
+  token: string;
+}
+
+export type EmailMessage = PasswordResetEmail | WorkspaceInvitationEmail | EmailVerificationEmail;
 
 export interface QueueMessage<T = unknown> {
   queue: QueueName;

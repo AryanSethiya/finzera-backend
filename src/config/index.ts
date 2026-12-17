@@ -75,4 +75,13 @@ export const config = {
     slackWebhookUrl: env.SLACK_WEBHOOK_URL,
     pagerdutyRoutingKey: env.PAGERDUTY_ROUTING_KEY,
   },
+  billing: {
+    freeNl2sqlPerDay: env.FREE_NL2SQL_PER_DAY,
+    proNl2sqlPerDay: env.PRO_NL2SQL_PER_DAY,
+    stripeSecretKey: env.STRIPE_SECRET_KEY,
+    stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET,
+    stripePricePro: env.STRIPE_PRICE_PRO,
+    successUrl: env.BILLING_SUCCESS_URL,
+    cancelUrl: env.BILLING_CANCEL_URL,
+  },
 } as const;

@@ -17,6 +17,8 @@ import { authRoutes } from './modules/auth/auth.routes.js';
 import { workspaceRoutes } from './modules/workspace/workspace.routes.js';
 import transactionsRouter from './modules/transactions/transactions.routes.js';
 import { nl2sqlRoutes } from './modules/nl2sql/nl2sql.routes.js';
+import { billingRoutes } from './modules/billing/billing.routes.js';
+import { stripeWebhook } from './modules/billing/billing.controller.js';
 
 export function createApp(): Express {
   const app = express();
@@ -30,6 +32,13 @@ export function createApp(): Express {
 
   // Trace ID tracking
   app.use(requestId);
+
+  // Stripe webhook needs raw body (must be before express.json)
+  app.post(
+    `${config.app.apiPrefix}/billing/webhook`,
+    express.raw({ type: 'application/json' }),
+    stripeWebhook
+  );
 
   // Request parsing
   app.use(express.json({ limit: '10mb' }));
@@ -59,6 +68,7 @@ export function createApp(): Express {
   app.use(`${config.app.apiPrefix}/workspaces`, workspaceRoutes);
   app.use(`${config.app.apiPrefix}/transactions`, transactionsRouter);
   app.use(`${config.app.apiPrefix}/nl2sql`, nl2sqlRoutes);
+  app.use(`${config.app.apiPrefix}/billing`, billingRoutes);
 
   // 404 handler
   app.use((req, res) => {
