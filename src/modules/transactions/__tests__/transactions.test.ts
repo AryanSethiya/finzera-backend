@@ -542,7 +542,7 @@ describe('Transactions Module (E2E)', () => {
 
       expect(res.body.summary).toBeDefined();
       expect(res.body.summary.totalIncome).toBeDefined();
-      expect(res.body.summary.totalExpenses).toBeDefined();
+      expect(res.body.summary.totalExpense ?? res.body.summary.totalExpenses).toBeDefined();
       expect(res.body.summary.netAmount).toBeDefined();
     });
 

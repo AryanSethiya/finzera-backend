@@ -22,6 +22,12 @@ router.post('/accounts', controller.createAccount);
 router.put('/accounts/:id', controller.updateAccount);
 router.delete('/accounts/:id', controller.deleteAccount);
 
+// ==================== Summary/Analytics ====================
+// Must be registered before /:id so "summary" is not captured as an id
+router.get('/summary', controller.getTransactionSummary);
+router.get('/summary/general', controller.getTransactionSummary);
+router.get('/summary/categories', controller.getCategorySummary);
+
 // ==================== Transactions ====================
 // These are currently mounted under /transactions in app.ts,
 // so these paths are relative to that.
@@ -30,9 +36,5 @@ router.get('/:id', controller.getTransaction);
 router.post('/', controller.createTransaction);
 router.patch('/:id', controller.updateTransaction);
 router.delete('/:id', controller.deleteTransaction);
-
-// ==================== Summary/Analytics ====================
-router.get('/summary/general', controller.getTransactionSummary);
-router.get('/summary/categories', controller.getCategorySummary);
 
 export default router;

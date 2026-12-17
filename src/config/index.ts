@@ -6,6 +6,7 @@ export const config = {
     apiPrefix: env.API_PREFIX,
     nodeEnv: env.NODE_ENV,
     baseUrl: env.NODE_ENV === 'production' ? 'https://finzera.com' : 'http://localhost:3000',
+    corsOrigin: env.CORS_ORIGIN,
   },
   jwt: {
     secret: env.JWT_SECRET,

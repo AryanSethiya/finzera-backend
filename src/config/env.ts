@@ -4,6 +4,13 @@ import dotenv from 'dotenv';
 // Load .env file
 dotenv.config();
 
+/** Treat empty strings as undefined so optional env vars can be left blank in .env */
+const emptyToUndefined = (value: unknown): unknown =>
+  value === '' || value === undefined ? undefined : value;
+
+const optionalString = z.preprocess(emptyToUndefined, z.string().min(1).optional());
+const optionalUrl = z.preprocess(emptyToUndefined, z.string().url().optional());
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().default(3000),
@@ -11,7 +18,7 @@ const envSchema = z.object({
 
   // Database
   DATABASE_URL: z.string().url(),
-  TEST_DATABASE_URL: z.string().url().optional(),
+  TEST_DATABASE_URL: optionalUrl,
 
   // Redis
   REDIS_URL: z.string().url().default('redis://localhost:6379'),
@@ -20,10 +27,10 @@ const envSchema = z.object({
   RABBITMQ_URL: z.string().url(),
 
   // Email (SMTP)
-  SMTP_HOST: z.string().optional(),
+  SMTP_HOST: optionalString,
   SMTP_PORT: z.coerce.number().default(587),
-  SMTP_USER: z.string().optional(),
-  SMTP_PASS: z.string().optional(),
+  SMTP_USER: optionalString,
+  SMTP_PASS: optionalString,
   SMTP_FROM: z.string().default('Finzera <noreply@finzera.com>'),
 
   // JWT
@@ -45,24 +52,27 @@ const envSchema = z.object({
   ENABLE_AUDIT_LOGGING: z.coerce.boolean().default(true),
 
   // LangChain / LangSmith
-  LANGCHAIN_API_KEY: z.string().optional(),
+  LANGCHAIN_API_KEY: optionalString,
   LANGCHAIN_PROJECT: z.string().default('finzera-nl2sql'),
   LANGCHAIN_TRACING_V2: z.coerce.boolean().default(false),
   LANGCHAIN_ENDPOINT: z.string().url().default('https://api.smith.langchain.com'),
 
   // Google Vertex AI (Embeddings)
-  GOOGLE_APPLICATION_CREDENTIALS: z.string().optional(),
-  GOOGLE_CLOUD_PROJECT: z.string().optional(),
+  GOOGLE_APPLICATION_CREDENTIALS: optionalString,
+  GOOGLE_CLOUD_PROJECT: optionalString,
   GOOGLE_CLOUD_LOCATION: z.string().default('us-central1'),
 
-  // Anthropic Claude (LLM)
-  ANTHROPIC_API_KEY: z.string().min(1).optional(),
+  // Anthropic Claude (LLM) — optional; soft launch uses Gemini
+  ANTHROPIC_API_KEY: optionalString,
   ANTHROPIC_MODEL: z.string().default('claude-3-5-sonnet-20240620'),
   ANTHROPIC_MAX_TOKENS: z.coerce.number().default(2000),
 
   // Google Generative AI (Gemini)
-  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_API_KEY: optionalString,
   GOOGLE_AI_MODEL: z.string().default('gemini-1.5-pro'),
+
+  // CORS
+  CORS_ORIGIN: z.string().default('*'),
 
   // NL2SQL Configuration
   NL2SQL_FALLBACK_ENABLED: z.coerce.boolean().default(true),
@@ -76,8 +86,8 @@ const envSchema = z.object({
   NL2SQL_MAX_HISTORY: z.coerce.number().default(10),
 
   // Alerting
-  SLACK_WEBHOOK_URL: z.string().url().optional(),
-  PAGERDUTY_ROUTING_KEY: z.string().optional(),
+  SLACK_WEBHOOK_URL: optionalUrl,
+  PAGERDUTY_ROUTING_KEY: optionalString,
 });
 
 export type Env = z.infer<typeof envSchema>;

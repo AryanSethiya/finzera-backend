@@ -23,7 +23,7 @@ export function createApp(): Express {
   // Security middleware
   app.use(helmet());
   app.use(cors({
-    origin: process.env.CORS_ORIGIN || '*',
+    origin: config.app.corsOrigin,
     credentials: true,
   }));
 

@@ -11,12 +11,21 @@ import { NL2SQLEventPublisher } from '../../queues/nl2sql-publisher.js';
 import { AuthRequest } from '../../core/middleware/auth.js';
 
 export class NL2SQLController {
-  private orchestrator: OrchestratorAgent;
-  private eventPublisher: NL2SQLEventPublisher;
+  private orchestrator: OrchestratorAgent | null = null;
+  private eventPublisher: NL2SQLEventPublisher | null = null;
 
-  constructor() {
-    this.orchestrator = new OrchestratorAgent();
-    this.eventPublisher = new NL2SQLEventPublisher();
+  private getOrchestrator(): OrchestratorAgent {
+    if (!this.orchestrator) {
+      this.orchestrator = new OrchestratorAgent();
+    }
+    return this.orchestrator;
+  }
+
+  private getEventPublisher(): NL2SQLEventPublisher {
+    if (!this.eventPublisher) {
+      this.eventPublisher = new NL2SQLEventPublisher();
+    }
+    return this.eventPublisher;
   }
 
   /**
@@ -47,7 +56,7 @@ export class NL2SQLController {
     logger.info({ workspaceId, userId, query }, 'Processing AI NL2SQL query');
 
     // Execute through Orchestrator (handles Cache, Intent, RAG, and AI generation)
-    const result = await this.orchestrator.execute({
+    const result = await this.getOrchestrator().execute({
       query,
       workspaceId,
       userId: userId || 'anonymous',
@@ -95,7 +104,7 @@ export class NL2SQLController {
     }
 
     // Publish feedback event to RabbitMQ for processing
-    await this.eventPublisher.logFeedback(workspaceId, userId || 'anonymous', traceId, {
+    await this.getEventPublisher().logFeedback(workspaceId, userId || 'anonymous', traceId, {
       helpful,
       correction,
       feedbackType: feedbackType || (helpful ? 'thumbs_up' : 'thumbs_down'),

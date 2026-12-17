@@ -3,12 +3,11 @@ import { AuthRequest } from './auth.js';
 import { errors } from '../../utils/http-error.js';
 
 /**
- * CRITICAL: Multi-tenancy enforcement middleware
+ * Multi-tenancy enforcement middleware (optional / unused in app.ts).
  *
- * This middleware ensures that every request has a workspace_id
- * and extracts it for use in controllers/repositories.
- *
- * NEVER bypass this middleware for workspace-scoped operations.
+ * Tenancy is currently enforced via JWT `workspaceId` + repository filters.
+ * This helper remains for routes that take `:workspaceId` in the path if we
+ * mount it later. Do not mount globally without aligning skipPaths to real routes.
  */
 export function workspaceEnforcer(
   req: AuthRequest,
