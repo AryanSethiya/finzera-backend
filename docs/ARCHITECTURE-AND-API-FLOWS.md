@@ -614,6 +614,40 @@ Files: [`billing.routes.ts`](../src/modules/billing/billing.routes.ts), [`billin
 
 No subscription-deleted / payment-failed downgrade handler today.
 
+### 6.7 Bank statements — `/api/v1/statements`
+
+Files: [`statements.routes.ts`](../src/modules/statements/statements.routes.ts), [`statements.service.ts`](../src/modules/statements/statements.service.ts), [`parsers/`](../src/modules/statements/parsers), [`classify/`](../src/modules/statements/classify), [`transactions/duplicates.ts`](../src/modules/transactions/duplicates.ts). Tables: `statement_imports`, `statement_import_rows`, `category_rules` (migration `0005`).
+
+Flow: upload → read rows (PDF text layer, OCR for scans and photos, Excel/CSV) → flag duplicates → suggest a category per row (learned rule → keyword rule → local model with its token probability) → rows below the threshold wait for the user → import through `TransactionsService.bulkCreateTransactions` → remember the user's choices in `category_rules`. The file is only held in memory; staged rows are deleted on import or discard, abandoned imports after 7 days.
+
+#### `POST /statements`
+
+| | |
+|---|---|
+| **Auth** | JWT |
+| **Body** | `multipart/form-data`: `file` (PDF, XLSX, XLS, CSV, JPG, PNG; up to `STATEMENT_MAX_UPLOAD_MB`), optional `password`, `accountId`, `currency`, `threshold` (0.5–1), `dateOrder` (`dmy`/`mdy`) |
+| **Response** | `202 { import }` with `status: "processing"`. Reading and categorising continue in the background. |
+| **Errors** | `415 UNSUPPORTED_FILE`, `413 FILE_TOO_LARGE`, `422 PASSWORD_REQUIRED` / `PASSWORD_INCORRECT` / `UNREADABLE_FILE`, `409 IMPORT_IN_PROGRESS` (one statement at a time per workspace) |
+
+#### `GET /statements/:id`
+
+| | |
+|---|---|
+| **Response** | `{ import, rows }`. Poll while `import.status` is `processing` (`stage` is `reading` or `categorising`, progress in `classifiedRows`/`totalRows`). In `review`, `rows` has each row's `suggestedCategoryId`, `confidence`, `source` (`learned`/`rule`/`llm`/`none`), `needsReview`, `duplicateKind` (`exact`/`possible`) and `balanceOk`. |
+
+#### `POST /statements/:id/import`
+
+| | |
+|---|---|
+| **Body** | `{ accountId?, rows: [{ id, include?, categoryId?, type?, description? }] }`. Rows not listed keep their suggestion; exact duplicates are skipped unless `include: true`. |
+| **Response** | `201 { imported, skipped, failed, errors, learned, transactionIds }`. `409` when the import is not in review (double tap, already imported). |
+
+#### Other
+
+`GET /statements` (last 20 imports), `DELETE /statements/:id` (discard), `GET /statements/config` (threshold, limits), `GET /statements/rules`, `DELETE /statements/rules/:id` (what was learned from the user's corrections).
+
+`POST /transactions/bulk` also takes `skipDuplicates: true` now: exact duplicates are skipped and listed in `duplicates`.
+
 ---
 
 ## 7. NL2SQL deep dive

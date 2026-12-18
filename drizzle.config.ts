@@ -4,7 +4,7 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 export default defineConfig({
-  schema: ['./src/db/schema/core.ts', './src/db/schema/transactions.ts'],
+  schema: ['./src/db/schema/core.ts', './src/db/schema/transactions.ts', './src/db/schema/statements.ts'],
   out: './drizzle',
   driver: 'pg',
   dbCredentials: {

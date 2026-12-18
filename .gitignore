@@ -54,3 +54,4 @@ memory/
 
 # Package lock (optional - include if you use npm, ignore for pnpm/yarn)
 # package-lock.json
+.cache/

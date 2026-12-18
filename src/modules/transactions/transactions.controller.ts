@@ -263,7 +263,8 @@ export const bulkCreateTransactions = asyncHandler(async (req: AuthRequest, res:
   const result = await transactionsService.bulkCreateTransactions(
     req.user.workspaceId,
     req.user.userId,
-    input.transactions
+    input.transactions,
+    { skipDuplicates: input.skipDuplicates }
   );
 
   if (result.created.length > 0) {
@@ -273,6 +274,7 @@ export const bulkCreateTransactions = asyncHandler(async (req: AuthRequest, res:
   res.status(207).json({
     created: result.created,
     errors: result.errors,
+    duplicates: result.duplicates,
     imported: result.created.length,
     failed: result.errors.length,
   });

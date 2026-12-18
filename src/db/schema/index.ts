@@ -1,6 +1,7 @@
 // Re-export all schema modules
 export * from './core.js';
 export * from './transactions.js';
+export * from './statements.js';
 
 // Convenience export for all tables
 import { users } from './core.js';
@@ -15,6 +16,7 @@ import { workspaceSyncHashes } from './core.js';
 import { transactions } from './transactions.js';
 import { categories } from './transactions.js';
 import { accounts } from './transactions.js';
+import { statementImports, statementImportRows, categoryRules } from './statements.js';
 
 export const allTables = {
   users,
@@ -29,4 +31,7 @@ export const allTables = {
   transactions,
   categories,
   accounts,
+  statementImports,
+  statementImportRows,
+  categoryRules,
 };

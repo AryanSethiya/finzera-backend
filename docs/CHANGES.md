@@ -6,6 +6,54 @@ point at the commit that introduced the change.
 
 ---
 
+## 2026-12-19 — Import any bank statement, with review of unsure categories
+
+### 1. Upload the statement the bank gives you
+
+| | |
+|---|---|
+| **Before** | The only import was `POST /transactions/import`: a CSV with exactly the columns `date, amount, type, description` (dates as `YYYY-MM-DD`, type spelled `income`/`expense`). Users had to rebuild their bank's export by hand in that format. PDFs, Excel files and scans could not be imported at all. |
+| **Change** | New module `src/modules/statements` and endpoint `POST /api/v1/statements` (multipart upload). It reads: **PDFs** from their text layer with positions (pdf.js), rebuilding the table from the header line (`Date`, `Narration`, `Withdrawal Amt.`, `Closing Balance` and their many variants), including narrations that wrap onto a second line and tables split over pages; **password-protected PDFs** (the app is told `PASSWORD_REQUIRED` / `PASSWORD_INCORRECT` and asks the user); **scanned PDFs and photos** with OCR (tesseract.js, runs inside Node, no system install), using the same table reader on the OCR words; **Excel (.xlsx, .xls) and any-layout CSV** (SheetJS), finding the header below bank preambles. Dates in every common form (`01/11/26`, `01-Nov-2026`, `2026-11-01`, Excel dates), Indian digit grouping, `Dr`/`Cr` marks, separate debit/credit columns or one signed amount column. The running balance is used to decide money in or out when the file does not say, and to flag rows whose numbers do not add up (OCR misreads). Reading and categorising run in the background; the app polls `GET /statements/:id`. |
+| **Why** | Users can upload the file they already have from their bank, in any of the formats Indian banks send, instead of reformatting it. |
+
+### 2. Categories: rules first, then the local model, with a real confidence
+
+| | |
+|---|---|
+| **Before** | Imported rows only got a category if the CSV already named one that existed. |
+| **Change** | Each row gets a suggested category and a confidence (`classify/classifier.ts`): (1) **learned** rules from the user's own past corrections (0.92–0.99); (2) about 25 built-in **keyword rules** for Indian merchants and narrations, such as Swiggy, Zomato, BigBasket, Uber, IRCTC, BESCOM, Zerodha, salary NEFTs, ATM withdrawals (0.9, or 0.45 when the direction is wrong, like a refund from Amazon); (3) the **local Ollama model** (`qwen2.5-coder:3b`) for what is left, asked once per distinct merchant, in batches of 10, with the answer restricted to the workspace's category names by a JSON schema. The model's confidence is its own token probability for the category it wrote (Ollama `logprobs`), not a number it makes up, scaled by 0.9, so only answers it is about 90% sure of pass the default 0.8 threshold. Rows below `STATEMENT_REVIEW_THRESHOLD` (default 0.8, the user can pick 70/80/90% per upload), rows with no guess, possible duplicates and rows where the balance did not add up are marked `needsReview`. If Ollama is down the import still works, and those rows go to review. The bank narration is turned into a merchant (`UPI-SWIGGY-SWIGGY8@YBL-…` gives `Swiggy`), which becomes the transaction's description; the full narration and reference go into its notes. |
+| **Why** | Most rows are filed automatically and correctly; the user only checks the few the system is unsure of. A 3B model is often confidently wrong in its own words, so its token probabilities are a much better signal, and they cost nothing extra. On the 30-row sample statement, 29 rows are placed by rules and 1 goes to review. |
+
+### 3. Import with duplicate checks, and learn from corrections
+
+| | |
+|---|---|
+| **Before** | The bulk endpoint created every row it was sent, so importing the same statement twice doubled every transaction. |
+| **Change** | New `transactions/duplicates.ts`: a row is an **exact** duplicate when a live transaction has the same type, amount and date and the same description or merchant, and a **possible** duplicate when type and amount match and the date is the same, or within 2 days with a matching merchant. Each saved transaction matches at most one row, so two real ₹60 teas on one day are not both flagged. Exact duplicates are skipped unless the user includes them; possible ones go to review. `POST /statements/:id/import` imports through the existing `bulkCreateTransactions` (so account balances, audit log and NL2SQL cache invalidation work as before), and claims the import atomically so a double tap cannot import twice. `POST /transactions/bulk` also accepts `skipDuplicates: true`. After import, every merchant the user re-filed, or confirmed in review, is saved in the new `category_rules` table (`merchant_key` + direction → category, with a hit count). Next time that merchant is filed the user's way at 0.92+ confidence, and the rules are also shown to the model as examples. Untouched confident suggestions teach nothing, so the model's guesses never reinforce themselves. `GET/DELETE /statements/rules` lists and removes what was learned. |
+| **Why** | Re-uploading a statement, or one that overlaps the last, is safe. Corrections stick, so each statement needs less review than the one before. |
+
+### 4. The uploaded file is never stored
+
+| | |
+|---|---|
+| **Before** | Nothing to compare with: there was no file upload. |
+| **Change** | The upload uses multer's memory storage: the file is never written to disk, and its buffer is dropped once rows are read. The PDF password is only used to open the file. Staged rows (`statement_import_rows`) are deleted as soon as the import is committed or discarded, and imports nobody finished are deleted after 7 days. An import interrupted by a server restart is marked failed after 20 minutes so the app stops waiting. |
+| **Why** | Bank statements carry account numbers and the user's whole financial history. Keeping them only as long as needed limits the damage of any leak. |
+
+### 5. Database and settings
+
+| | |
+|---|---|
+| **Before** | — |
+| **Change** | Migration `drizzle/0005_statement_imports.sql`: tables `statement_imports`, `statement_import_rows`, `category_rules`, and an index on `transactions (workspace_id, date)` for the duplicate lookups. New settings `STATEMENT_REVIEW_THRESHOLD`, `STATEMENT_AI_ENABLED`, `STATEMENT_MAX_UPLOAD_MB` (15), `STATEMENT_MAX_ROWS` (3000), and optional `OCR_CACHE_DIR` / `OCR_LANG_PATH`. New dependencies: `pdfjs-dist` 5.6 (pinned below 5.7, which needs Node 22; the Dockerfile uses Node 20), `@napi-rs/canvas` 0.1 (must stay on the same version pdf.js uses, or rendering scans crashes the process), `tesseract.js`, `xlsx` (SheetJS from its own CDN, as npm's copy is outdated), `multer`. The OCR model (`eng.traineddata`, 5 MB) is downloaded on first use into `.cache/tesseract` (now in `.gitignore`). |
+| **Why** | Storage for the review step and the learning, and limits that keep one upload from tying up the server. |
+
+> **Deploying:** apply `0005` before deploying (`npm run db:migrate`, or `psql` as for `0004`; I applied it to the local `finzera` and `finzera_test` databases). The server needs to reach `cdn.jsdelivr.net` once to fetch the OCR model, or set `OCR_LANG_PATH` to a folder holding `eng.traineddata`.
+
+**Tests:** `src/modules/statements/__tests__/` covers dates, amounts, header mapping, balance logic, merchant extraction, rules, the classifier with a fake model, log-prob confidence, duplicate matching, and every sample statement (two-page text PDF, password PDF, scanned PDF via OCR, CSV, XLSX, XLS). The API test runs upload → review → correct → import → learn → re-upload (11 of 12 rows flagged as already imported, the learned merchant filed the user's way) against the test database. Sample statements are made by `scripts/make-statement-fixtures.py` (made-up data). The full suite passes: 254 tests.
+
+---
+
 ## 2026-12-19 — Read-only database role for NL2SQL, and a daily quota that counts
 
 ### 1. Model SQL runs as a read-only role with row-level security

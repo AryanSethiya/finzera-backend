@@ -102,6 +102,8 @@ export const importCsvSchema = z.object({
 
 export const bulkCreateTransactionsSchema = z.object({
   transactions: z.array(createTransactionSchema).min(1).max(500),
+  /** Skip rows that already exist (same date, amount, type and description). */
+  skipDuplicates: z.boolean().default(false),
 });
 
 // Type exports

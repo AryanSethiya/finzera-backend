@@ -3,6 +3,7 @@ import type { Express } from 'express';
 import { db } from '../db/connection.js';
 import { users, workspaces, workspaceMembers, auditLogs, nl2sqlAnalytics, workspaceSyncHashes } from '../db/schema/core.js';
 import { transactions, accounts, categories } from '../db/schema/transactions.js';
+import { statementImports, categoryRules } from '../db/schema/statements.js';
 import { eq } from 'drizzle-orm';
 
 export interface TestUser {
@@ -62,6 +63,8 @@ export async function cleanupUser(userId: string): Promise<void> {
   for (const workspaceId of ownedIds) {
     await db.delete(nl2sqlAnalytics).where(eq(nl2sqlAnalytics.workspaceId, workspaceId));
     await db.delete(workspaceSyncHashes).where(eq(workspaceSyncHashes.workspaceId, workspaceId));
+    await db.delete(statementImports).where(eq(statementImports.workspaceId, workspaceId));
+    await db.delete(categoryRules).where(eq(categoryRules.workspaceId, workspaceId));
     await db.delete(transactions).where(eq(transactions.workspaceId, workspaceId));
     await db.delete(accounts).where(eq(accounts.workspaceId, workspaceId));
     await db.delete(categories).where(eq(categories.workspaceId, workspaceId));

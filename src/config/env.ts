@@ -117,6 +117,13 @@ const envSchema = z.object({
   NL2SQL_READONLY_ROLE: z.string().regex(/^([a-z_][a-z0-9_]{0,62})?$/).default('finzera_nl2sql_ro'),
   NL2SQL_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(100).max(60000).default(5000),
 
+  // Bank statement import
+  // Rows whose category confidence is below this go to the review screen (0..1).
+  STATEMENT_REVIEW_THRESHOLD: z.coerce.number().min(0).max(1).default(0.8),
+  STATEMENT_AI_ENABLED: envBool(true),
+  STATEMENT_MAX_UPLOAD_MB: z.coerce.number().positive().max(50).default(15),
+  STATEMENT_MAX_ROWS: z.coerce.number().int().positive().default(3000),
+
   // Alerting
   SLACK_WEBHOOK_URL: optionalUrl,
   PAGERDUTY_ROUTING_KEY: optionalString,

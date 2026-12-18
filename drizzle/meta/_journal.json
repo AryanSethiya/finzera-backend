@@ -36,6 +36,13 @@
       "when": 4,
       "tag": "0004_nl2sql_readonly_role",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 5,
+      "tag": "0005_statement_imports",
+      "breakpoints": true
     }
   ]
 }

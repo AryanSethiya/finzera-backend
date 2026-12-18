@@ -84,6 +84,7 @@ export const transactions = pgTable('transactions', {
   dateIdx: index('transactions_date_idx').on(table.date),
   typeIdx: index('transactions_type_idx').on(table.type),
   pendingIdx: index('transactions_pending_idx').on(table.isPending),
+  workspaceDateIdx: index('transactions_workspace_date_idx').on(table.workspaceId, table.date),
 }));
 
 // Type exports

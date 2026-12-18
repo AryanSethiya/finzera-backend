@@ -18,6 +18,9 @@ import { AuditService } from '../../core/audit/audit.service.js';
 import { DEFAULT_CATEGORIES } from './transactions.constants.js';
 import { parseTransactionCsv } from './csv-import.js';
 import { invalidateWorkspaceSyncHash } from '../nl2sql/cache/sync-hash.js';
+import { findDuplicates, normalizeText } from './duplicates.js';
+
+const merchantKeyOf = (merchant: string): string => normalizeText(merchant).split(' ').slice(0, 3).join(' ');
 
 export class TransactionsService {
   private repository: TransactionsRepository;
@@ -525,15 +528,31 @@ export class TransactionsService {
   async bulkCreateTransactions(
     workspaceId: string,
     userId: string,
-    items: CreateTransactionInput[]
+    items: CreateTransactionInput[],
+    options: { skipDuplicates?: boolean } = {}
   ): Promise<{
     created: Transaction[];
     errors: { index: number; message: string }[];
+    duplicates: { index: number; duplicateOfId: string; kind: 'exact' | 'possible' }[];
   }> {
     const created: Transaction[] = [];
     const errors: { index: number; message: string }[] = [];
+    const duplicates: { index: number; duplicateOfId: string; kind: 'exact' | 'possible' }[] = [];
+
+    // Only exact duplicates are skipped; "possible" ones are still created.
+    const matches = options.skipDuplicates
+      ? await findDuplicates(
+          workspaceId,
+          items.map((t) => ({ date: t.date, amount: t.amount, type: t.type, description: t.description, merchantKey: t.merchant ? merchantKeyOf(t.merchant) : null }))
+        )
+      : [];
 
     for (let i = 0; i < items.length; i++) {
+      const dup = matches[i];
+      if (dup && dup.kind === 'exact') {
+        duplicates.push({ index: i, duplicateOfId: dup.transactionId, kind: dup.kind });
+        continue;
+      }
       try {
         const tx = await this.createTransaction(workspaceId, userId, items[i]);
         created.push(tx);
@@ -547,7 +566,7 @@ export class TransactionsService {
       await invalidateWorkspaceSyncHash(workspaceId);
     }
 
-    return { created, errors };
+    return { created, errors, duplicates };
   }
 
   // ==================== Summary/Analytics ====================

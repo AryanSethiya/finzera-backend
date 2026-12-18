@@ -18,6 +18,7 @@ import { workspaceRoutes } from './modules/workspace/workspace.routes.js';
 import transactionsRouter from './modules/transactions/transactions.routes.js';
 import { nl2sqlRoutes } from './modules/nl2sql/nl2sql.routes.js';
 import { billingRoutes } from './modules/billing/billing.routes.js';
+import { statementRoutes } from './modules/statements/statements.routes.js';
 import { stripeWebhook } from './modules/billing/billing.controller.js';
 
 export function createApp(): Express {
@@ -69,6 +70,7 @@ export function createApp(): Express {
   app.use(`${config.app.apiPrefix}/transactions`, transactionsRouter);
   app.use(`${config.app.apiPrefix}/nl2sql`, nl2sqlRoutes);
   app.use(`${config.app.apiPrefix}/billing`, billingRoutes);
+  app.use(`${config.app.apiPrefix}/statements`, statementRoutes);
 
   // 404 handler
   app.use((req, res) => {

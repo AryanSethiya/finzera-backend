@@ -88,6 +88,12 @@ export const config = {
     readonlyRole: env.NL2SQL_READONLY_ROLE,
     statementTimeoutMs: env.NL2SQL_STATEMENT_TIMEOUT_MS,
   },
+  statements: {
+    reviewThreshold: env.STATEMENT_REVIEW_THRESHOLD,
+    aiEnabled: env.STATEMENT_AI_ENABLED,
+    maxUploadBytes: Math.round(env.STATEMENT_MAX_UPLOAD_MB * 1024 * 1024),
+    maxRows: env.STATEMENT_MAX_ROWS,
+  },
   alerting: {
     slackWebhookUrl: env.SLACK_WEBHOOK_URL,
     pagerdutyRoutingKey: env.PAGERDUTY_ROUTING_KEY,
