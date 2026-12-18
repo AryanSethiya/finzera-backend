@@ -41,6 +41,8 @@ Finzera is a backend platform that transforms raw financial transaction data int
 
 ## Architecture
 
+For the full system architecture, every API flow, NL2SQL pipeline, and “why this exists” rationale, see **[docs/ARCHITECTURE-AND-API-FLOWS.md](docs/ARCHITECTURE-AND-API-FLOWS.md)**.
+
 ```
 ┌─────────────┐     ┌──────────────┐     ┌─────────────┐
 │   Client    │────▶│  Express.js  │────▶│  Controller │
