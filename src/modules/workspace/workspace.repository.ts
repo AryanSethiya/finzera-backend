@@ -1,4 +1,4 @@
-import { eq, and } from 'drizzle-orm';
+import { eq, and, isNotNull } from 'drizzle-orm';
 import { Database } from '../../db/connection.js';
 import { workspaces, workspaceMembers, users, NewWorkspace } from '../../db/schema/core.js';
 import type { Workspace, WorkspaceMember, User } from '../../db/schema/core.js';
@@ -72,6 +72,10 @@ export class WorkspaceRepository {
       .where(eq(workspaces.id, id));
   }
 
+  /**
+   * A member who has joined the workspace. Pending invites (joinedAt null) are
+   * excluded: an invited user must accept before their role grants anything.
+   */
   async findMember(workspaceId: string, userId: string): Promise<WorkspaceMember | null> {
     const [member] = await this.db
       .select()
@@ -79,7 +83,8 @@ export class WorkspaceRepository {
       .where(
         and(
           eq(workspaceMembers.workspaceId, workspaceId),
-          eq(workspaceMembers.userId, userId)
+          eq(workspaceMembers.userId, userId),
+          isNotNull(workspaceMembers.joinedAt)
         )
       )
       .limit(1);

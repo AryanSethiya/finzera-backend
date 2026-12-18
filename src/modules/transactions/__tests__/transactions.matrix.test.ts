@@ -305,7 +305,7 @@ describe('Transactions', () => {
           .send({
             csv,
             skipIfUnchanged: false,
-            categoryMappings: { 'Not A Real Category': fuel!.id },
+            categoryMappings: { 'Not A Real Category': fuel?.id ?? '' },
           })
           .expect(201);
 

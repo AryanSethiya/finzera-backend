@@ -3,8 +3,7 @@ import request from 'supertest';
 import { createApp } from '../../../app.js';
 import { Express } from 'express';
 import { db, closeDbConnection } from '../../../db/connection.js';
-import { users } from '../../../db/schema/core.js';
-import { eq } from 'drizzle-orm';
+import { cleanupUser } from '../../../test/helpers.js';
 
 describe('Auth Controller (E2E)', () => {
   let app: Express;
@@ -40,7 +39,7 @@ describe('Auth Controller (E2E)', () => {
       // Cleanup
       const user = await db.query.users.findFirst({ where: (u, { eq }) => eq(u.email, email) });
       if (user) {
-        await db.delete(users).where(eq(users.id, user.id));
+        await cleanupUser(user.id);
       }
     });
 
@@ -93,7 +92,7 @@ describe('Auth Controller (E2E)', () => {
       // Cleanup
       const user = await db.query.users.findFirst({ where: (u, { eq }) => eq(u.email, testEmail) });
       if (user) {
-        await db.delete(users).where(eq(users.id, user.id));
+        await cleanupUser(user.id);
       }
     });
 
@@ -119,7 +118,7 @@ describe('Auth Controller (E2E)', () => {
         })
         .expect(401);
 
-      expect(res.body.error.code).toBe('UNAUTHORIZED');
+      expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
     });
 
     it('should reject non-existent user', async () => {
@@ -131,7 +130,7 @@ describe('Auth Controller (E2E)', () => {
         })
         .expect(401);
 
-      expect(res.body.error.code).toBe('UNAUTHORIZED');
+      expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
     });
   });
 
@@ -158,7 +157,7 @@ describe('Auth Controller (E2E)', () => {
 
     afterAll(async () => {
       if (userId) {
-        await db.delete(users).where(eq(users.id, userId));
+        await cleanupUser(userId);
       }
     });
 
@@ -168,8 +167,8 @@ describe('Auth Controller (E2E)', () => {
         .set('Authorization', `Bearer ${authToken}`)
         .expect(200);
 
-      expect(res.body.email).toBeDefined();
-      expect(res.body.passwordHash).toBeUndefined();
+      expect(res.body.user.email).toBeDefined();
+      expect(res.body.user.passwordHash).toBeUndefined();
     });
 
     it('should reject unauthenticated request', async () => {
@@ -208,7 +207,7 @@ describe('Auth Controller (E2E)', () => {
 
     afterAll(async () => {
       if (userId) {
-        await db.delete(users).where(eq(users.id, userId));
+        await cleanupUser(userId);
       }
     });
 

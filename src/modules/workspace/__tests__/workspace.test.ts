@@ -3,8 +3,7 @@ import request from 'supertest';
 import { createApp } from '../../../app.js';
 import { Express } from 'express';
 import { db, closeDbConnection } from '../../../db/connection.js';
-import { users, workspaces } from '../../../db/schema/core.js';
-import { eq } from 'drizzle-orm';
+import { cleanupUser } from '../../../test/helpers.js';
 
 describe('Workspace Module (E2E)', () => {
   let app: Express;
@@ -40,7 +39,7 @@ describe('Workspace Module (E2E)', () => {
   afterAll(async () => {
     // Cleanup: Delete test user (cascades to workspace and members)
     if (userId) {
-      await db.delete(users).where(eq(users.id, userId));
+      await cleanupUser(userId);
     }
     await closeDbConnection();
   });
@@ -102,7 +101,7 @@ describe('Workspace Module (E2E)', () => {
       // Cleanup
       const otherUser = await db.query.users.findFirst({ where: (u, { eq }) => eq(u.email, otherEmail) });
       if (otherUser) {
-        await db.delete(users).where(eq(users.id, otherUser.id));
+        await cleanupUser(otherUser.id);
       }
     });
   });
@@ -122,8 +121,6 @@ describe('Workspace Module (E2E)', () => {
   });
 
   describe('POST /api/v1/workspaces', () => {
-    let newWorkspaceId: string;
-
     it('should create a new workspace', async () => {
       const res = await request(app)
         .post('/api/v1/workspaces')
@@ -136,7 +133,7 @@ describe('Workspace Module (E2E)', () => {
 
       expect(res.body.workspace).toBeDefined();
       expect(res.body.workspace.name).toContain('Test Workspace');
-      newWorkspaceId = res.body.workspace.id;
+      expect(res.body.workspace.id).toBeDefined();
     });
 
     it('should reject workspace with missing name', async () => {
@@ -149,12 +146,8 @@ describe('Workspace Module (E2E)', () => {
         .expect(400);
     });
 
-    afterAll(async () => {
-      // Cleanup created workspace
-      if (newWorkspaceId) {
-        await db.delete(workspaces).where(eq(workspaces.id, newWorkspaceId));
-      }
-    });
+    // The created workspace is owned by the test user, so the top-level
+    // cleanupUser() removes it along with its audit logs and members.
   });
 
   describe('PUT /api/v1/workspaces/:id', () => {
@@ -207,7 +200,7 @@ describe('Workspace Module (E2E)', () => {
         .expect(403);
 
       // Cleanup
-      await db.delete(users).where(eq(users.id, memberUserId));
+      await cleanupUser(memberUserId);
     });
   });
 
@@ -275,7 +268,7 @@ describe('Workspace Module (E2E)', () => {
 
     afterAll(async () => {
       if (invitedUserId) {
-        await db.delete(users).where(eq(users.id, invitedUserId));
+        await cleanupUser(invitedUserId);
       }
     });
   });
@@ -326,7 +319,7 @@ describe('Workspace Module (E2E)', () => {
       expect(membership?.role).toBe('admin');
     });
 
-    it('should reject role update to owner by non-owner', async () => {
+    it('should reject role changes from an admin who has not accepted the invite', async () => {
       // Create admin user
       const adminEmail = `admin_${Date.now()}@example.com`;
       const adminRes = await request(app)
@@ -360,12 +353,12 @@ describe('Workspace Module (E2E)', () => {
         .expect(403);
 
       // Cleanup
-      await db.delete(users).where(eq(users.id, adminUserId));
+      await cleanupUser(adminUserId);
     });
 
     afterAll(async () => {
       if (memberUserId) {
-        await db.delete(users).where(eq(users.id, memberUserId));
+        await cleanupUser(memberUserId);
       }
     });
   });
@@ -412,15 +405,16 @@ describe('Workspace Module (E2E)', () => {
     });
 
     it('should reject removing owner from workspace', async () => {
-      await request(app)
+      const res = await request(app)
         .delete(`/api/v1/workspaces/${workspaceId}/members/${userId}`)
         .set('Authorization', `Bearer ${authToken}`)
-        .expect(400);
+        .expect(403);
+      expect(res.body.error.code).toBe('CANNOT_REMOVE_OWNER');
     });
 
     afterAll(async () => {
       if (memberUserId) {
-        await db.delete(users).where(eq(users.id, memberUserId));
+        await cleanupUser(memberUserId);
       }
     });
   });
@@ -447,20 +441,34 @@ describe('Workspace Module (E2E)', () => {
         .set('Authorization', `Bearer ${authToken}`)
         .expect(200);
 
-      // Verify workspace was deleted
+      // Workspaces are soft-deleted: the row stays but is inactive and unreachable
       const workspace = await db.query.workspaces.findFirst({
         where: (w, { eq }) => eq(w.id, deletableWorkspaceId),
       });
-      expect(workspace).toBeUndefined();
+      expect(workspace?.isActive).toBe(false);
+      await request(app)
+        .get(`/api/v1/workspaces/${deletableWorkspaceId}`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(404);
     });
 
     it('should reject deleting workspace user is not owner of', async () => {
-      // Try to delete the main workspace (should fail since we're testing with the original workspace)
-      // This test verifies you can't delete a workspace you don't own
+      const stranger = await request(app)
+        .post('/api/v1/auth/register')
+        .send({
+          email: `stranger_${Date.now()}@example.com`,
+          password: 'TestPass123!',
+          firstName: 'Stranger',
+          lastName: 'User',
+        })
+        .expect(201);
+
       await request(app)
         .delete(`/api/v1/workspaces/${workspaceId}`)
-        .set('Authorization', `Bearer ${authToken}`)
+        .set('Authorization', `Bearer ${stranger.body.tokens.accessToken}`)
         .expect(403);
+
+      await cleanupUser(stranger.body.user.id);
     });
   });
 });

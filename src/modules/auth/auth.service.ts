@@ -3,11 +3,12 @@ import jwt from 'jsonwebtoken';
 import { config } from '../../config/index.js';
 import { AuthRepository } from './auth.repository.js';
 import { RegisterInput, LoginInput, AuthResponse } from './auth.types.js';
+import { registerSchema } from './auth.schema.js';
 import { errors } from '../../utils/http-error.js';
 import { db } from '../../db/connection.js';
-import { users, workspaceMembers } from '../../db/schema/core.js';
+import { users, workspaceMembers, workspaces } from '../../db/schema/core.js';
 import { emailQueue } from '../../queues/email-queue.js';
-import { eq } from 'drizzle-orm';
+import { and, asc, eq, isNotNull } from 'drizzle-orm';
 import { TransactionsService } from '../transactions/transactions.service.js';
 
 export class AuthService {
@@ -19,7 +20,11 @@ export class AuthService {
     this.transactionsService = new TransactionsService();
   }
 
-  async register(input: RegisterInput): Promise<AuthResponse> {
+  async register(rawInput: RegisterInput): Promise<AuthResponse> {
+    // Enforce the password policy here too, not only in the HTTP controller,
+    // so other callers (scripts, queues, future routes) cannot skip it.
+    const input = registerSchema.parse(rawInput);
+
     // Check if user already exists
     const existingUser = await this.repository.findByEmail(input.email);
     if (existingUser) {
@@ -79,20 +84,36 @@ export class AuthService {
       throw errors.forbidden('Account is deactivated', 'ACCOUNT_INACTIVE');
     }
 
-    // Find user's workspaces to include one in the token
-    const [member] = await db
-      .select()
-      .from(workspaceMembers)
-      .where(eq(workspaceMembers.userId, user.id))
-      .limit(1);
-
     // Generate tokens (include workspaceId if found)
-    const tokens = await this.generateTokens(user, member?.workspaceId);
+    const tokens = await this.generateTokens(user, await this.findTokenWorkspaceId(user.id));
 
     return {
       user: this.sanitizeUser(user),
       tokens,
     };
+  }
+
+  /**
+   * Workspace to scope the token to: one the user has actually joined (not a
+   * pending invite) and that is still active, earliest joined first. Without
+   * these filters the token could land on another tenant's workspace the user
+   * was only invited to, or on a deleted one.
+   */
+  private async findTokenWorkspaceId(userId: string): Promise<string | undefined> {
+    const [member] = await db
+      .select({ workspaceId: workspaceMembers.workspaceId })
+      .from(workspaceMembers)
+      .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+      .where(
+        and(
+          eq(workspaceMembers.userId, userId),
+          isNotNull(workspaceMembers.joinedAt),
+          eq(workspaces.isActive, true)
+        )
+      )
+      .orderBy(asc(workspaceMembers.joinedAt))
+      .limit(1);
+    return member?.workspaceId;
   }
 
   async refreshToken(token: string): Promise<{ accessToken: string; refreshToken: string }> {
@@ -117,15 +138,8 @@ export class AuthService {
         throw errors.forbidden('Account is deactivated', 'ACCOUNT_INACTIVE');
       }
 
-      // Find user's first workspace
-      const [member] = await db
-        .select()
-        .from(workspaceMembers)
-        .where(eq(workspaceMembers.userId, user.id))
-        .limit(1);
-
       // Generate new tokens
-      return this.generateTokens(user, member?.workspaceId);
+      return this.generateTokens(user, await this.findTokenWorkspaceId(user.id));
     } catch (error) {
       if (error instanceof jwt.JsonWebTokenError || error instanceof jwt.TokenExpiredError) {
         throw errors.unauthorized('Invalid or expired refresh token', 'INVALID_REFRESH_TOKEN');

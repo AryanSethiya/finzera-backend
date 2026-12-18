@@ -1,45 +1,34 @@
+/**
+ * Transactions module E2E against the current API:
+ * account types checking/savings/..., amounts and balances as decimal strings,
+ * dates as YYYY-MM-DD, soft deletes, PATCH for transaction updates.
+ */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
+import type { Express } from 'express';
 import { createApp } from '../../../app.js';
-import { Express } from 'express';
 import { db, closeDbConnection } from '../../../db/connection.js';
-import { users } from '../../../db/schema/core.js';
-import { categories, accounts, transactions } from '../../../db/schema/transactions.js';
+import { accounts, transactions } from '../../../db/schema/transactions.js';
 import { eq } from 'drizzle-orm';
+import { registerTestUser, cleanupUser, type TestUser } from '../../../test/helpers.js';
+
+const today = (offsetDays = 0): string => {
+  const d = new Date(Date.now() + offsetDays * 86_400_000);
+  return d.toISOString().slice(0, 10);
+};
 
 describe('Transactions Module (E2E)', () => {
   let app: Express;
-  let authToken: string;
-  let userId: string;
+  let user: TestUser;
+  const auth = (): { Authorization: string } => ({ Authorization: `Bearer ${user.accessToken}` });
 
   beforeAll(async () => {
     app = createApp();
-
-    // Create test user and get auth token
-    const email = `transactions_test_${Date.now()}@example.com`;
-    const res = await request(app)
-      .post('/api/v1/auth/register')
-      .send({
-        email,
-        password: 'TestPass123!',
-        firstName: 'Transactions',
-        lastName: 'Test',
-      });
-
-    authToken = res.body.tokens.accessToken;
-    userId = res.body.user.id;
-
-    // Get default workspace
-    await request(app)
-      .get('/api/v1/workspaces')
-      .set('Authorization', `Bearer ${authToken}`);
+    user = await registerTestUser(app, 'transactions_e2e');
   });
 
   afterAll(async () => {
-    // Cleanup: Delete test user (cascades to workspace, categories, accounts, transactions)
-    if (userId) {
-      await db.delete(users).where(eq(users.id, userId));
-    }
+    if (user?.userId) await cleanupUser(user.userId);
     await closeDbConnection();
   });
 
@@ -49,108 +38,66 @@ describe('Transactions Module (E2E)', () => {
     let categoryId: string;
     let childCategoryId: string;
 
-    it('should create a category', async () => {
+    it('creates a category', async () => {
       const res = await request(app)
         .post('/api/v1/transactions/categories')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          name: 'Test Category',
-          type: 'expense',
-          icon: 'shopping',
-        })
+        .set(auth())
+        .send({ name: 'E2E Category', icon: 'shopping' })
         .expect(201);
 
-      expect(res.body.category).toBeDefined();
-      expect(res.body.category.name).toBe('Test Category');
-      expect(res.body.category.type).toBe('expense');
+      expect(res.body.category.name).toBe('E2E Category');
       expect(res.body.category.parentId).toBeNull();
-
+      expect(res.body.category.workspaceId).toBe(user.workspaceId);
       categoryId = res.body.category.id;
     });
 
-    it('should create a child category', async () => {
+    it('creates a child category', async () => {
       const res = await request(app)
         .post('/api/v1/transactions/categories')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          name: 'Child Category',
-          type: 'expense',
-          parentId: categoryId,
-          icon: 'food',
-        })
+        .set(auth())
+        .send({ name: 'E2E Child', parentId: categoryId, icon: 'food' })
         .expect(201);
 
       expect(res.body.category.parentId).toBe(categoryId);
       childCategoryId = res.body.category.id;
     });
 
-    it('should reject category with missing name', async () => {
+    it('rejects a category with no name', async () => {
+      await request(app).post('/api/v1/transactions/categories').set(auth()).send({ icon: 'x' }).expect(400);
+    });
+
+    it('rejects a category with a bad color', async () => {
       await request(app)
         .post('/api/v1/transactions/categories')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          type: 'expense',
-        })
+        .set(auth())
+        .send({ name: 'Bad Color', color: 'red' })
         .expect(400);
     });
 
-    it('should reject category with invalid type', async () => {
-      await request(app)
-        .post('/api/v1/transactions/categories')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          name: 'Invalid Type Category',
-          type: 'invalid',
-        })
-        .expect(400);
+    it('lists categories for the workspace', async () => {
+      const res = await request(app).get('/api/v1/transactions/categories').set(auth()).expect(200);
+      const ids = res.body.categories.map((c: { id: string }) => c.id);
+      expect(ids).toEqual(expect.arrayContaining([categoryId, childCategoryId]));
     });
 
-    it('should get all categories for workspace', async () => {
-      const res = await request(app)
-        .get('/api/v1/transactions/categories')
-        .set('Authorization', `Bearer ${authToken}`)
-        .expect(200);
-
-      expect(res.body.categories).toBeDefined();
-      expect(Array.isArray(res.body.categories)).toBe(true);
-      expect(res.body.categories.length).toBeGreaterThanOrEqual(2);
-    });
-
-    it('should get categories as tree structure', async () => {
-      const res = await request(app)
-        .get('/api/v1/transactions/categories/tree')
-        .set('Authorization', `Bearer ${authToken}`)
-        .expect(200);
-
-      expect(res.body.categories).toBeDefined();
+    it('returns categories as a tree', async () => {
+      const res = await request(app).get('/api/v1/transactions/categories/tree').set(auth()).expect(200);
       expect(Array.isArray(res.body.categories)).toBe(true);
     });
 
-    it('should update a category', async () => {
+    it('updates a category', async () => {
       const res = await request(app)
         .put(`/api/v1/transactions/categories/${categoryId}`)
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          name: 'Updated Category',
-          icon: 'updated-icon',
-        })
+        .set(auth())
+        .send({ name: 'E2E Category Updated', icon: 'updated-icon' })
         .expect(200);
-
-      expect(res.body.category.name).toBe('Updated Category');
+      expect(res.body.category.name).toBe('E2E Category Updated');
     });
 
-    it('should delete categories', async () => {
-      // Delete child first
-      await request(app)
-        .delete(`/api/v1/transactions/categories/${childCategoryId}`)
-        .set('Authorization', `Bearer ${authToken}`)
-        .expect(200);
-
-      // Delete parent
-      await request(app)
-        .delete(`/api/v1/transactions/categories/${categoryId}`)
-        .set('Authorization', `Bearer ${authToken}`)
-        .expect(200);
+    it('deletes categories', async () => {
+      await request(app).delete(`/api/v1/transactions/categories/${childCategoryId}`).set(auth()).expect(200);
+      await request(app).delete(`/api/v1/transactions/categories/${categoryId}`).set(auth()).expect(200);
+      await request(app).get(`/api/v1/transactions/categories/${categoryId}`).set(auth()).expect(404);
     });
   });
 
@@ -159,429 +106,244 @@ describe('Transactions Module (E2E)', () => {
   describe('Accounts', () => {
     let accountId: string;
 
-    it('should create an account', async () => {
+    it('creates an account', async () => {
       const res = await request(app)
         .post('/api/v1/transactions/accounts')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          name: 'Test Bank Account',
-          type: 'bank',
-          balance: 10000,
-          currency: 'USD',
-        })
+        .set(auth())
+        .send({ name: 'E2E Checking', type: 'checking', balance: '10000', currency: 'USD' })
         .expect(201);
 
-      expect(res.body.account).toBeDefined();
-      expect(res.body.account.name).toBe('Test Bank Account');
-      expect(res.body.account.type).toBe('bank');
-      expect(res.body.account.balance).toBe(10000);
-
+      expect(res.body.account.name).toBe('E2E Checking');
+      expect(res.body.account.type).toBe('checking');
+      expect(Number(res.body.account.balance)).toBe(10000);
       accountId = res.body.account.id;
     });
 
-    it('should create account with zero balance', async () => {
+    it('defaults balance to zero', async () => {
       const res = await request(app)
         .post('/api/v1/transactions/accounts')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          name: 'Zero Balance Account',
-          type: 'cash',
-          currency: 'USD',
-        })
+        .set(auth())
+        .send({ name: 'E2E Cash', type: 'cash', currency: 'USD' })
         .expect(201);
-
-      expect(res.body.account.balance).toBe(0);
-
-      // Cleanup
-      await db.delete(accounts).where(eq(accounts.id, res.body.account.id));
+      expect(Number(res.body.account.balance)).toBe(0);
     });
 
-    it('should reject account with missing name', async () => {
+    it('rejects an account with no name', async () => {
+      await request(app).post('/api/v1/transactions/accounts').set(auth()).send({ type: 'checking' }).expect(400);
+    });
+
+    it('rejects an invalid account type', async () => {
       await request(app)
         .post('/api/v1/transactions/accounts')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          type: 'bank',
-        })
+        .set(auth())
+        .send({ name: 'Bad Type', type: 'bank' })
         .expect(400);
     });
 
-    it('should reject account with invalid type', async () => {
+    it('rejects a negative balance', async () => {
       await request(app)
         .post('/api/v1/transactions/accounts')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          name: 'Invalid Type',
-          type: 'invalid',
-        })
+        .set(auth())
+        .send({ name: 'Negative', type: 'checking', balance: '-100' })
         .expect(400);
     });
 
-    it('should reject account with negative balance', async () => {
-      await request(app)
-        .post('/api/v1/transactions/accounts')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          name: 'Negative Balance',
-          type: 'bank',
-          balance: -100,
-        })
-        .expect(400);
+    it('lists accounts for the workspace', async () => {
+      const res = await request(app).get('/api/v1/transactions/accounts').set(auth()).expect(200);
+      expect(res.body.accounts.map((a: { id: string }) => a.id)).toContain(accountId);
     });
 
-    it('should get all accounts for workspace', async () => {
-      const res = await request(app)
-        .get('/api/v1/transactions/accounts')
-        .set('Authorization', `Bearer ${authToken}`)
-        .expect(200);
-
-      expect(res.body.accounts).toBeDefined();
-      expect(Array.isArray(res.body.accounts)).toBe(true);
-    });
-
-    it('should update an account', async () => {
+    it('updates an account', async () => {
       const res = await request(app)
         .put(`/api/v1/transactions/accounts/${accountId}`)
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          name: 'Updated Bank Account',
-          balance: 15000,
-        })
+        .set(auth())
+        .send({ name: 'E2E Checking Updated', balance: '15000' })
         .expect(200);
-
-      expect(res.body.account.name).toBe('Updated Bank Account');
-      expect(res.body.account.balance).toBe(15000);
+      expect(res.body.account.name).toBe('E2E Checking Updated');
+      expect(Number(res.body.account.balance)).toBe(15000);
     });
 
-    it('should delete an account', async () => {
-      await request(app)
-        .delete(`/api/v1/transactions/accounts/${accountId}`)
-        .set('Authorization', `Bearer ${authToken}`)
-        .expect(200);
-
-      // Verify deletion
-      const deletedAccount = await db
-        .select()
-        .from(accounts)
-        .where(eq(accounts.id, accountId))
-        .limit(1);
-      expect(deletedAccount.length).toBe(0);
+    it('soft-deletes an account', async () => {
+      await request(app).delete(`/api/v1/transactions/accounts/${accountId}`).set(auth()).expect(200);
+      await request(app).get(`/api/v1/transactions/accounts/${accountId}`).set(auth()).expect(404);
+      const [row] = await db.select().from(accounts).where(eq(accounts.id, accountId)).limit(1);
+      expect(row.deletedAt).not.toBeNull();
     });
   });
 
   // ==================== Transactions ====================
 
-  let transactionCategoryId: string;
-  let transactionAccountId: string;
-  let transactionId: string;
-
-  beforeAll(async () => {
-    // Create category for transactions
-    const catRes = await request(app)
-      .post('/api/v1/transactions/categories')
-      .set('Authorization', `Bearer ${authToken}`)
-      .send({
-        name: 'Transaction Test Category',
-        type: 'expense',
-        icon: 'test',
-      });
-    transactionCategoryId = catRes.body.category.id;
-
-    // Create account for transactions
-    const accRes = await request(app)
-      .post('/api/v1/transactions/accounts')
-      .set('Authorization', `Bearer ${authToken}`)
-      .send({
-        name: 'Transaction Test Account',
-        type: 'bank',
-        balance: 50000,
-        currency: 'USD',
-      });
-    transactionAccountId = accRes.body.account.id;
-  });
-
   describe('Transactions', () => {
-    it('should create a transaction', async () => {
+    let categoryId: string;
+    let accountId: string;
+    let transactionId: string;
+
+    beforeAll(async () => {
+      const cat = await request(app)
+        .post('/api/v1/transactions/categories')
+        .set(auth())
+        .send({ name: 'E2E Txn Category', icon: 'test' })
+        .expect(201);
+      categoryId = cat.body.category.id;
+
+      const acc = await request(app)
+        .post('/api/v1/transactions/accounts')
+        .set(auth())
+        .send({ name: 'E2E Txn Account', type: 'checking', balance: '50000', currency: 'USD' })
+        .expect(201);
+      accountId = acc.body.account.id;
+    });
+
+    it('creates an expense', async () => {
       const res = await request(app)
         .post('/api/v1/transactions')
-        .set('Authorization', `Bearer ${authToken}`)
+        .set(auth())
         .send({
-          accountId: transactionAccountId,
-          categoryId: transactionCategoryId,
-          amount: 5000,
+          accountId,
+          categoryId,
+          amount: '5000',
           type: 'expense',
-          description: 'Test transaction',
-          date: new Date().toISOString(),
+          description: 'E2E expense',
+          date: today(),
         })
         .expect(201);
 
-      expect(res.body.transaction).toBeDefined();
-      expect(res.body.transaction.amount).toBe(5000);
-      expect(res.body.transaction.accountId).toBe(transactionAccountId);
-      expect(res.body.transaction.categoryId).toBe(transactionCategoryId);
-
+      expect(Number(res.body.transaction.amount)).toBe(5000);
+      expect(res.body.transaction.accountId).toBe(accountId);
+      expect(res.body.transaction.categoryId).toBe(categoryId);
       transactionId = res.body.transaction.id;
     });
 
-    it('should update account balance after transaction', async () => {
-      const accountRes = await request(app)
-        .get(`/api/v1/transactions/accounts/${transactionAccountId}`)
-        .set('Authorization', `Bearer ${authToken}`)
-        .expect(200);
-
-      // Balance should be reduced by transaction amount
-      expect(accountRes.body.account.balance).toBe(45000);
+    it('reduces the account balance by the expense', async () => {
+      const res = await request(app).get(`/api/v1/transactions/accounts/${accountId}`).set(auth()).expect(200);
+      expect(Number(res.body.account.balance)).toBe(45000);
     });
 
-    it('should create an income transaction', async () => {
-      // Create income category
-      const incomeCatRes = await request(app)
-        .post('/api/v1/transactions/categories')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          name: 'Income Category',
-          type: 'income',
-          icon: 'salary',
-        });
-
+    it('creates an income', async () => {
       const res = await request(app)
         .post('/api/v1/transactions')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          accountId: transactionAccountId,
-          categoryId: incomeCatRes.body.category.id,
-          amount: 10000,
-          type: 'income',
-          description: 'Salary',
-          date: new Date().toISOString(),
-        })
+        .set(auth())
+        .send({ accountId, amount: '10000', type: 'income', description: 'Salary', date: today() })
         .expect(201);
-
       expect(res.body.transaction.type).toBe('income');
-
-      // Cleanup income transaction and category
-      await db.delete(transactions).where(eq(transactions.id, res.body.transaction.id));
-      await db.delete(categories).where(eq(categories.id, incomeCatRes.body.category.id));
     });
 
-    it('should reject transaction with missing amount', async () => {
+    it('rejects a transaction with no amount', async () => {
       await request(app)
         .post('/api/v1/transactions')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          accountId: transactionAccountId,
-          categoryId: transactionCategoryId,
-          type: 'expense',
-        })
+        .set(auth())
+        .send({ accountId, type: 'expense', description: 'x', date: today() })
         .expect(400);
     });
 
-    it('should reject transaction with negative amount', async () => {
+    it('rejects a negative amount', async () => {
       await request(app)
         .post('/api/v1/transactions')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          accountId: transactionAccountId,
-          categoryId: transactionCategoryId,
-          amount: -100,
-          type: 'expense',
-        })
+        .set(auth())
+        .send({ accountId, amount: '-100', type: 'expense', description: 'x', date: today() })
         .expect(400);
     });
 
-    it('should get all transactions for workspace', async () => {
-      const res = await request(app)
-        .get('/api/v1/transactions')
-        .set('Authorization', `Bearer ${authToken}`)
-        .expect(200);
-
-      expect(res.body.transactions).toBeDefined();
-      expect(Array.isArray(res.body.transactions)).toBe(true);
-    });
-
-    it('should filter transactions by type', async () => {
-      const res = await request(app)
-        .get('/api/v1/transactions')
-        .set('Authorization', `Bearer ${authToken}`)
-        .query({ type: 'expense' })
-        .expect(200);
-
-      expect(res.body.transactions).toBeDefined();
-      res.body.transactions.forEach((t: { type: string }) => {
-        expect(t.type).toBe('expense');
-      });
-    });
-
-    it('should paginate transactions', async () => {
-      const res = await request(app)
-        .get('/api/v1/transactions')
-        .set('Authorization', `Bearer ${authToken}`)
-        .query({ page: 1, limit: 10 })
-        .expect(200);
-
-      expect(res.body.transactions).toBeDefined();
-      expect(res.body.pagination).toBeDefined();
-      expect(res.body.pagination.page).toBe(1);
-      expect(res.body.pagination.limit).toBe(10);
-    });
-
-    it('should update a transaction', async () => {
-      const res = await request(app)
-        .put(`/api/v1/transactions/${transactionId}`)
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          amount: 7500,
-          description: 'Updated transaction',
-        })
-        .expect(200);
-
-      expect(res.body.transaction.amount).toBe(7500);
-      expect(res.body.transaction.description).toBe('Updated transaction');
-    });
-
-    it('should delete a transaction', async () => {
+    it('rejects a date that is not YYYY-MM-DD', async () => {
       await request(app)
-        .delete(`/api/v1/transactions/${transactionId}`)
-        .set('Authorization', `Bearer ${authToken}`)
+        .post('/api/v1/transactions')
+        .set(auth())
+        .send({ accountId, amount: '1', type: 'expense', description: 'x', date: new Date().toISOString() })
+        .expect(400);
+    });
+
+    it('lists transactions for the workspace', async () => {
+      const res = await request(app).get('/api/v1/transactions').set(auth()).expect(200);
+      expect(res.body.transactions.length).toBeGreaterThanOrEqual(2);
+      expect(res.body.total).toBeGreaterThanOrEqual(2);
+    });
+
+    it('filters by type', async () => {
+      const res = await request(app).get('/api/v1/transactions').set(auth()).query({ type: 'expense' }).expect(200);
+      expect(res.body.transactions.length).toBeGreaterThan(0);
+      for (const t of res.body.transactions) expect(t.type).toBe('expense');
+    });
+
+    it('pages with limit and offset', async () => {
+      const res = await request(app).get('/api/v1/transactions').set(auth()).query({ limit: 1, offset: 0 }).expect(200);
+      expect(res.body.transactions).toHaveLength(1);
+    });
+
+    it('updates a transaction', async () => {
+      const res = await request(app)
+        .patch(`/api/v1/transactions/${transactionId}`)
+        .set(auth())
+        .send({ amount: '7500', description: 'E2E expense updated' })
         .expect(200);
-
-      // Verify deletion
-      const deletedTransaction = await db
-        .select()
-        .from(transactions)
-        .where(eq(transactions.id, transactionId))
-        .limit(1);
-      expect(deletedTransaction.length).toBe(0);
+      expect(Number(res.body.transaction.amount)).toBe(7500);
+      expect(res.body.transaction.description).toBe('E2E expense updated');
     });
 
-    afterAll(async () => {
-      // Cleanup
-      if (transactionCategoryId) {
-        await db.delete(categories).where(eq(categories.id, transactionCategoryId));
-      }
-      if (transactionAccountId) {
-        await db.delete(accounts).where(eq(accounts.id, transactionAccountId));
-      }
+    it('soft-deletes a transaction', async () => {
+      await request(app).delete(`/api/v1/transactions/${transactionId}`).set(auth()).expect(200);
+      await request(app).get(`/api/v1/transactions/${transactionId}`).set(auth()).expect(404);
+      const [row] = await db.select().from(transactions).where(eq(transactions.id, transactionId)).limit(1);
+      expect(row.deletedAt).not.toBeNull();
     });
   });
 
-  // ==================== Summary/Analytics ====================
-
-  let summaryCategoryId: string;
-  let summaryAccountId: string;
-
-  beforeAll(async () => {
-    // Create test data for summary
-    const catRes = await request(app)
-      .post('/api/v1/transactions/categories')
-      .set('Authorization', `Bearer ${authToken}`)
-      .send({
-        name: 'Summary Test Category',
-        type: 'expense',
-      });
-    summaryCategoryId = catRes.body.category.id;
-
-    const accRes = await request(app)
-      .post('/api/v1/transactions/accounts')
-      .set('Authorization', `Bearer ${authToken}`)
-      .send({
-        name: 'Summary Test Account',
-        type: 'bank',
-        balance: 100000,
-      });
-    summaryAccountId = accRes.body.account.id;
-
-    // Create some transactions
-    const today = new Date().toISOString();
-    const yesterday = new Date(Date.now() - 86400000).toISOString();
-
-    await request(app)
-      .post('/api/v1/transactions')
-      .set('Authorization', `Bearer ${authToken}`)
-      .send({
-        accountId: summaryAccountId,
-        categoryId: summaryCategoryId,
-        amount: 1000,
-        type: 'expense',
-        date: today,
-      });
-
-    await request(app)
-      .post('/api/v1/transactions')
-      .set('Authorization', `Bearer ${authToken}`)
-      .send({
-        accountId: summaryAccountId,
-        categoryId: summaryCategoryId,
-        amount: 2000,
-        type: 'expense',
-        date: yesterday,
-      });
-
-    await request(app)
-      .post('/api/v1/transactions')
-      .set('Authorization', `Bearer ${authToken}`)
-      .send({
-        accountId: summaryAccountId,
-        categoryId: summaryCategoryId,
-        amount: 5000,
-        type: 'income',
-        date: today,
-      });
-  });
+  // ==================== Summary ====================
 
   describe('Summary', () => {
-    it('should get transaction summary', async () => {
-      const startDate = new Date(Date.now() - 86400000 * 7).toISOString();
-      const endDate = new Date().toISOString();
+    beforeAll(async () => {
+      const cat = await request(app)
+        .post('/api/v1/transactions/categories')
+        .set(auth())
+        .send({ name: 'E2E Summary Category' })
+        .expect(201);
+      const acc = await request(app)
+        .post('/api/v1/transactions/accounts')
+        .set(auth())
+        .send({ name: 'E2E Summary Account', type: 'savings', balance: '100000' })
+        .expect(201);
+      const base = { accountId: acc.body.account.id, categoryId: cat.body.category.id };
 
+      for (const t of [
+        { amount: '1000', type: 'expense', date: today() },
+        { amount: '2000', type: 'expense', date: today(-1) },
+        { amount: '5000', type: 'income', date: today() },
+      ]) {
+        await request(app)
+          .post('/api/v1/transactions')
+          .set(auth())
+          .send({ ...base, ...t, description: `E2E summary ${t.type}` })
+          .expect(201);
+      }
+    });
+
+    it('returns income, expense and net for a date range', async () => {
       const res = await request(app)
         .get('/api/v1/transactions/summary')
-        .set('Authorization', `Bearer ${authToken}`)
-        .query({ startDate, endDate })
+        .set(auth())
+        .query({ startDate: today(-7), endDate: today() })
         .expect(200);
 
-      expect(res.body.summary).toBeDefined();
-      expect(res.body.summary.totalIncome).toBeDefined();
-      expect(res.body.summary.totalExpense ?? res.body.summary.totalExpenses).toBeDefined();
+      expect(Number(res.body.summary.totalIncome)).toBeGreaterThanOrEqual(5000);
+      expect(Number(res.body.summary.totalExpense)).toBeGreaterThanOrEqual(3000);
       expect(res.body.summary.netAmount).toBeDefined();
     });
 
-    it('should reject summary without date range', async () => {
-      await request(app)
-        .get('/api/v1/transactions/summary')
-        .set('Authorization', `Bearer ${authToken}`)
-        .expect(400);
+    it('requires a date range', async () => {
+      await request(app).get('/api/v1/transactions/summary').set(auth()).expect(400);
     });
 
-    it('should get category summary', async () => {
-      const startDate = new Date(Date.now() - 86400000 * 7).toISOString();
-      const endDate = new Date().toISOString();
-
+    it('returns a per-category summary', async () => {
       const res = await request(app)
         .get('/api/v1/transactions/summary/categories')
-        .set('Authorization', `Bearer ${authToken}`)
-        .query({ startDate, endDate })
+        .set(auth())
+        .query({ startDate: today(-7), endDate: today() })
         .expect(200);
-
-      expect(res.body.summary).toBeDefined();
       expect(Array.isArray(res.body.summary)).toBe(true);
+      expect(res.body.summary.some((s: { categoryName: string }) => s.categoryName === 'E2E Summary Category')).toBe(true);
     });
 
-    it('should reject category summary without date range', async () => {
-      await request(app)
-        .get('/api/v1/transactions/summary/categories')
-        .set('Authorization', `Bearer ${authToken}`)
-        .expect(400);
+    it('per-category summary requires a date range', async () => {
+      await request(app).get('/api/v1/transactions/summary/categories').set(auth()).expect(400);
     });
-  });
-
-  afterAll(async () => {
-    // Cleanup summary test data
-    if (summaryCategoryId) {
-      await db.delete(categories).where(eq(categories.id, summaryCategoryId));
-    }
-    if (summaryAccountId) {
-      await db.delete(accounts).where(eq(accounts.id, summaryAccountId));
-    }
   });
 });

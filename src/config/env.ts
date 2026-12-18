@@ -11,6 +11,23 @@ const emptyToUndefined = (value: unknown): unknown =>
 const optionalString = z.preprocess(emptyToUndefined, z.string().min(1).optional());
 const optionalUrl = z.preprocess(emptyToUndefined, z.string().url().optional());
 
+/**
+ * Boolean env flag. z.coerce.boolean() uses Boolean(value), which turns the
+ * string "false" into true, so flags set to "false" could never be switched off.
+ * Accepts true/false, 1/0, yes/no, on/off (any case); blank uses the default.
+ */
+const TRUE_WORDS = new Set(['true', '1', 'yes', 'on']);
+const FALSE_WORDS = new Set(['false', '0', 'no', 'off']);
+export const envBool = (defaultValue: boolean) =>
+  z.preprocess((value) => {
+    if (value === undefined || value === '') return defaultValue;
+    if (typeof value === 'boolean') return value;
+    const word = String(value).trim().toLowerCase();
+    if (TRUE_WORDS.has(word)) return true;
+    if (FALSE_WORDS.has(word)) return false;
+    return value; // fails z.boolean() with a clear error
+  }, z.boolean());
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().default(3000),
@@ -47,14 +64,14 @@ const envSchema = z.object({
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('debug'),
 
   // Feature Flags
-  ENABLE_NL2SQL: z.coerce.boolean().default(false),
-  ENABLE_NL2SQL_AI: z.coerce.boolean().default(false),
-  ENABLE_AUDIT_LOGGING: z.coerce.boolean().default(true),
+  ENABLE_NL2SQL: envBool(false),
+  ENABLE_NL2SQL_AI: envBool(false),
+  ENABLE_AUDIT_LOGGING: envBool(true),
 
   // LangChain / LangSmith
   LANGCHAIN_API_KEY: optionalString,
   LANGCHAIN_PROJECT: z.string().default('finzera-nl2sql'),
-  LANGCHAIN_TRACING_V2: z.coerce.boolean().default(false),
+  LANGCHAIN_TRACING_V2: envBool(false),
   LANGCHAIN_ENDPOINT: z.string().url().default('https://api.smith.langchain.com'),
 
   // Google Vertex AI (Embeddings)
@@ -82,7 +99,7 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default('*'),
 
   // NL2SQL Configuration
-  NL2SQL_FALLBACK_ENABLED: z.coerce.boolean().default(true),
+  NL2SQL_FALLBACK_ENABLED: envBool(true),
   NL2SQL_TOP_K_EXAMPLES: z.coerce.number().default(3),
   NL2SQL_TOP_K_SCHEMA: z.coerce.number().default(5),
   NL2SQL_MAX_RETRIES: z.coerce.number().default(3),
@@ -91,14 +108,10 @@ const envSchema = z.object({
   NL2SQL_SEMANTIC_CACHE_TTL_SECONDS: z.coerce.number().default(900),
   NL2SQL_CONVERSATION_TTL_SECONDS: z.coerce.number().default(1800),
   NL2SQL_MAX_HISTORY: z.coerce.number().default(10),
-  NL2SQL_ENABLE_ANALYST: z.coerce.boolean().default(false),
-  NL2SQL_ENABLE_SUGGESTIONS: z.coerce.boolean().default(false),
+  NL2SQL_ENABLE_ANALYST: envBool(false),
+  NL2SQL_ENABLE_SUGGESTIONS: envBool(false),
   // Template path: model fills intent + slots as JSON, code builds parameterized SQL.
-  // Parsed explicitly because z.coerce.boolean() turns the string "false" into true.
-  NL2SQL_TEMPLATES_ENABLED: z
-    .enum(['true', 'false', '1', '0'])
-    .default('true')
-    .transform((v) => v === 'true' || v === '1'),
+  NL2SQL_TEMPLATES_ENABLED: envBool(true),
   NL2SQL_TEMPLATE_ATTEMPTS: z.coerce.number().int().min(1).max(5).default(2),
 
   // Alerting

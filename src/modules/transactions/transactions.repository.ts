@@ -38,7 +38,7 @@ export class TransactionsRepository {
   }
 
   async findCategoriesByParentId(parentId: string | null, workspaceId: string): Promise<Category[]> {
-    const conditions: SQL[] = [eq(categories.workspaceId, workspaceId)];
+    const conditions: SQL[] = [eq(categories.workspaceId, workspaceId), isNull(categories.deletedAt)];
     if (parentId === null) {
       conditions.push(isNull(categories.parentId));
     } else {
@@ -100,7 +100,7 @@ export class TransactionsRepository {
     return this.db
       .select()
       .from(accounts)
-      .where(eq(accounts.workspaceId, workspaceId))
+      .where(and(eq(accounts.workspaceId, workspaceId), isNull(accounts.deletedAt)))
       .orderBy(asc(accounts.name));
   }
 
@@ -155,7 +155,7 @@ export class TransactionsRepository {
     const [transaction] = await this.db
       .select()
       .from(transactions)
-      .where(and(eq(transactions.id, id), eq(transactions.workspaceId, workspaceId)))
+      .where(and(eq(transactions.id, id), eq(transactions.workspaceId, workspaceId), isNull(transactions.deletedAt)))
       .limit(1);
 
     return transaction ?? null;
@@ -194,7 +194,8 @@ export class TransactionsRepository {
 
     // Get total count
     const countResult = await this.db
-      .select({ count: sql<number>`count(*)` })
+      // count(*) is bigint, which postgres-js returns as a string
+      .select({ count: sql<number>`count(*)::int` })
       .from(transactions)
       .where(and(...conditions));
 
@@ -216,7 +217,7 @@ export class TransactionsRepository {
     return this.db
       .select()
       .from(transactions)
-      .where(and(eq(transactions.accountId, accountId), eq(transactions.workspaceId, workspaceId)))
+      .where(and(eq(transactions.accountId, accountId), eq(transactions.workspaceId, workspaceId), isNull(transactions.deletedAt)))
       .orderBy(desc(transactions.date));
   }
 
@@ -224,7 +225,7 @@ export class TransactionsRepository {
     return this.db
       .select()
       .from(transactions)
-      .where(and(eq(transactions.categoryId, categoryId), eq(transactions.workspaceId, workspaceId)))
+      .where(and(eq(transactions.categoryId, categoryId), eq(transactions.workspaceId, workspaceId), isNull(transactions.deletedAt)))
       .orderBy(desc(transactions.date));
   }
 
@@ -266,7 +267,7 @@ export class TransactionsRepository {
         totalExpense: sql<string>`COALESCE(SUM(CASE WHEN ${transactions.type} = 'expense' THEN ${transactions.amount} ELSE 0 END), 0)`,
       })
       .from(transactions)
-      .where(and(eq(transactions.accountId, accountId), eq(transactions.workspaceId, workspaceId)));
+      .where(and(eq(transactions.accountId, accountId), eq(transactions.workspaceId, workspaceId), isNull(transactions.deletedAt)));
 
     const { totalIncome, totalExpense } = result[0];
     const balance = parseFloat(totalIncome) - parseFloat(totalExpense);
@@ -283,13 +284,14 @@ export class TransactionsRepository {
         categoryId: categories.id,
         categoryName: categories.name,
         totalAmount: sql<string>`COALESCE(SUM(${transactions.amount}), 0)`,
-        transactionCount: sql<number>`count(*)`,
+        transactionCount: sql<number>`count(*)::int`,
       })
       .from(transactions)
       .innerJoin(categories, eq(transactions.categoryId, categories.id))
       .where(
         and(
           eq(transactions.workspaceId, workspaceId),
+          isNull(transactions.deletedAt),
           eq(transactions.type, 'expense'),
           sql`${transactions.date} >= ${startDate}`,
           sql`${transactions.date} <= ${endDate}`
@@ -314,12 +316,13 @@ export class TransactionsRepository {
       .select({
         totalIncome: sql<string>`COALESCE(SUM(CASE WHEN ${transactions.type} = 'income' THEN ${transactions.amount} ELSE 0 END), 0)`,
         totalExpense: sql<string>`COALESCE(SUM(CASE WHEN ${transactions.type} = 'expense' THEN ${transactions.amount} ELSE 0 END), 0)`,
-        transactionCount: sql<number>`count(*)`,
+        transactionCount: sql<number>`count(*)::int`,
       })
       .from(transactions)
       .where(
         and(
           eq(transactions.workspaceId, workspaceId),
+          isNull(transactions.deletedAt),
           sql`${transactions.date} >= ${startDate}`,
           sql`${transactions.date} <= ${endDate}`
         )
