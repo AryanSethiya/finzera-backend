@@ -1,25 +1,29 @@
 /**
  * SQL Generator for NL2SQL
  *
- * Generates PostgreSQL queries from natural language using Google Gemini Pro.
- * Integrated with LangSmith for tracing and observability.
+ * Generates PostgreSQL from natural language (Ollama or Gemini).
+ * Uses enriched entities for date/search grounding.
  */
 
-import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { StringOutputParser } from '@langchain/core/output_parsers';
+import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { ExampleRetriever } from './example-retriever.js';
 import { SchemaRetriever } from './schema-retriever.js';
 import { ConversationStore } from '../conversation/conversation-store.js';
+import type { EnrichedQuery } from './query-enricher.js';
+import { buildEnrichmentPromptSection, repairSqlDateRange } from './sql-enrichment.js';
 import { config } from '@config/index.js';
 import { logger } from '@utils/logger.js';
 import { LangChainTracer } from '@langchain/core/tracers/tracer_langchain';
 import { SQLGenerationError } from './errors.js';
+import { createChatModel } from './llm.js';
 
 export interface SQLGenerationInput {
   query: string;
   workspaceId: string;
   userId: string;
   traceId: string;
+  enriched?: EnrichedQuery;
   errorHint?: string;
   previousSql?: string;
 }
@@ -40,23 +44,18 @@ interface LLMResponse {
 }
 
 export class SQLGenerator {
-  private llm: ChatGoogleGenerativeAI;
+  private llm: BaseChatModel;
   private exampleRetriever: ExampleRetriever;
   private schemaRetriever: SchemaRetriever;
   private conversationStore: ConversationStore;
   private tracer: LangChainTracer | null = null;
 
   constructor() {
-    this.llm = new ChatGoogleGenerativeAI({
-      apiKey: config.gemini.apiKey,
-      model: config.gemini.model,
-      temperature: 0,
-    });
+    this.llm = createChatModel(0);
     this.exampleRetriever = new ExampleRetriever();
     this.schemaRetriever = new SchemaRetriever();
     this.conversationStore = new ConversationStore();
 
-    // Initialize LangSmith tracer if configured
     if (config.langchain.apiKey && config.langchain.tracingV2) {
       this.tracer = new LangChainTracer({
         projectName: config.langchain.project,
@@ -65,35 +64,62 @@ export class SQLGenerator {
     }
   }
 
-  /**
-   * Generate SQL from natural language query
-   */
   async generate(input: SQLGenerationInput): Promise<SQLGenerationOutput> {
-    const { query, workspaceId, userId, traceId } = input;
+    const { query, workspaceId, userId, traceId, enriched } = input;
 
     try {
-      const prompt = await this.buildPrompt(query, workspaceId, userId, input.errorHint, input.previousSql);
+      const prompt = await this.buildPrompt(
+        query,
+        workspaceId,
+        userId,
+        enriched,
+        input.errorHint,
+        input.previousSql
+      );
 
-      // Build chain with optional LangSmith tracing
       const chain = this.llm.pipe(new StringOutputParser());
-      const config = this.tracer ? { callbacks: [this.tracer] } : {};
+      const invokeConfig = this.tracer ? { callbacks: [this.tracer] } : {};
 
       const startTime = Date.now();
-      const response = await chain.invoke(prompt, config);
+      const response = await chain.invoke(prompt, invokeConfig);
       const latencyMs = Date.now() - startTime;
 
-      // Clean markdown and parse JSON
       const cleanJson = response.replace(/```json\n?|```/g, '').trim();
-      const parsed = JSON.parse(cleanJson) as LLMResponse;
+      // Tolerate prose around JSON from small local models
+      const jsonMatch = cleanJson.match(/\{[\s\S]*\}/);
+      const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleanJson) as LLMResponse;
 
-      // Log to LangSmith if configured
+      let sql = parsed.sql?.trim() ?? '';
+      if (!sql) {
+        throw new SQLGenerationError('Model returned empty SQL', { traceId, workspaceId });
+      }
+
+      // Force enricher date window when a relative phrase was resolved
+      const start = enriched?.temporalResolution.startDate ?? enriched?.entities.dates?.startDate;
+      const end = enriched?.temporalResolution.endDate ?? enriched?.entities.dates?.endDate;
+      const hasRelativePhrase =
+        enriched && Object.keys(enriched.temporalResolution.resolvedPhrases).length > 0;
+
+      if (hasRelativePhrase && start && end) {
+        const { sql: repaired, repaired: didRepair } = repairSqlDateRange(sql, start, end);
+        if (didRepair) {
+          logger.info({ traceId, start, end }, 'Repaired SQL date range from enricher');
+          sql = repaired;
+        }
+      }
+
       if (this.tracer) {
-        this.logToLangSmith(traceId, { query, sql: parsed.sql, latencyMs, tokenCount: this.estimateTokens(prompt + response) });
+        this.logToLangSmith(traceId, {
+          query,
+          sql,
+          latencyMs,
+          tokenCount: this.estimateTokens(prompt + response),
+        });
       }
 
       return {
-        sql: parsed.sql,
-        explanation: parsed.explanation,
+        sql,
+        explanation: parsed.explanation || 'Generated SQL query',
         confidence: parsed.confidence || 0.8,
         tablesUsed: parsed.tablesUsed || [],
         tokenCount: this.estimateTokens(prompt + response),
@@ -110,48 +136,53 @@ export class SQLGenerator {
     }
   }
 
-  /**
-   * Log generation event to LangSmith
-   */
-  private async logToLangSmith(traceId: string, data: { query: string; sql: string; latencyMs: number; tokenCount: number }): Promise<void> {
-    // Note: LangSmith tracing is handled automatically by the tracer callback
-    // This method is for additional custom logging if needed
-    logger.debug({ traceId, latencyMs: data.latencyMs, tokenCount: data.tokenCount }, 'SQL generation logged to LangSmith');
+  private async logToLangSmith(
+    traceId: string,
+    data: { query: string; sql: string; latencyMs: number; tokenCount: number }
+  ): Promise<void> {
+    logger.debug(
+      { traceId, latencyMs: data.latencyMs, tokenCount: data.tokenCount },
+      'SQL generation logged to LangSmith'
+    );
   }
 
-  /**
-   * Build the complete prompt for SQL generation
-   */
   private async buildPrompt(
     query: string,
     workspaceId: string,
     userId: string,
+    enriched?: EnrichedQuery,
     errorHint?: string,
     previousSql?: string
   ): Promise<string> {
     const sections: string[] = [];
 
-    // System prompt
     sections.push(`You are an expert SQL generator for a financial analytics platform.
 Convert the user's natural language query into a PostgreSQL query.
 
 ## Context Awareness (Multi-turn)
-If the user's query is a follow-up (e.g., "What about this month?", "Show me more"), use the ## Previous Conversation history to understand the intent. 
+If the user's query is a follow-up (e.g., "What about this month?", "Show me more"), use the ## Previous Conversation history to understand the intent.
 Always generate a standalone SQL query that includes all necessary filters from previous turns if they still apply.
 
 ## Constraints
 - ONLY use SELECT statements (no INSERT, UPDATE, DELETE, DROP)
 - ALWAYS filter by workspace_id = '${workspaceId}'
-- Use the transactions table as the primary source
+- Use the transactions table as the primary source (alias t when joining)
 - NEVER exceed 100 rows (use LIMIT 100)
-- Use the date columns correctly (always compare strings or dates as found in schema)
-- NEVER leak data from other workspace_ids.`);
+- Compare t.date using YYYY-MM-DD literals only (e.g. '2026-12-01'), never full ISO timestamps
+- For "spend" / "spent" queries use t.type = 'expense' and SUM(t.amount::numeric)
+- Use COALESCE(SUM(...), 0) when returning a total
+- NEVER leak data from other workspace_ids
+- When the user mentions a product/merchant/food item (tea, chai, coffee, etc.), search with OR across:
+  t.merchant ILIKE '%term%', t.description ILIKE '%term%', t.notes ILIKE '%term%', AND c.name ILIKE '%term%'
+  (LEFT JOIN categories c ON t.category_id = c.id)`);
 
-    // Core schema
     sections.push('\n## Core Schema\n' + this.schemaRetriever.getCoreSchema());
 
-    // Relevant schema metadata
-    const relevantSchema = await this.schemaRetriever.retrieveRelevantSchema(query, workspaceId, config.nl2sql.topKSchema);
+    const relevantSchema = await this.schemaRetriever.retrieveRelevantSchema(
+      query,
+      workspaceId,
+      config.nl2sql.topKSchema
+    );
     if (relevantSchema.length > 0) {
       const schemaText = relevantSchema
         .map((s) => {
@@ -164,25 +195,31 @@ Always generate a standalone SQL query that includes all necessary filters from 
       sections.push('\n## Relevant Schema Metadata\n' + schemaText);
     }
 
-    // Few-shot examples
-    const examples = await this.exampleRetriever.retrieveExamples(query, workspaceId, config.nl2sql.topKExamples);
+    const examples = await this.exampleRetriever.retrieveExamples(
+      query,
+      workspaceId,
+      config.nl2sql.topKExamples
+    );
     if (examples.length > 0) {
       sections.push('\n## Examples\n' + this.exampleRetriever.formatExamplesForPrompt(examples));
     }
 
-    // Temporal context
     sections.push('\n' + this.schemaRetriever.getTemporalContext());
 
-    // Conversation context
+    if (enriched) {
+      const enrichmentSection = buildEnrichmentPromptSection(enriched);
+      if (enrichmentSection) {
+        sections.push('\n' + enrichmentSection);
+      }
+    }
+
     const conversationContext = await this.conversationStore.getContextForPrompt(userId);
     if (conversationContext) {
       sections.push('\n## Previous Conversation\n' + conversationContext);
     }
 
-    // User query
     sections.push(`\n## User Query\n"${query}"`);
 
-    // Self-healing hint
     if (errorHint) {
       sections.push(`\n## Error in Previous Attempt
 The following SQL was generated but failed:
@@ -195,7 +232,6 @@ Error: ${errorHint}
 Please fix the SQL based on this error. Ensure column names and syntax are correct for PostgreSQL.`);
     }
 
-    // Output format
     sections.push(`
 ## Output Format (JSON)
 {

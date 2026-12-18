@@ -60,6 +60,17 @@ export const config = {
     apiKey: env.GEMINI_API_KEY,
     model: env.GOOGLE_AI_MODEL,
   },
+  llm: {
+    provider: env.LLM_PROVIDER,
+  },
+  ollama: {
+    baseUrl: env.OLLAMA_BASE_URL,
+    chatModel: env.OLLAMA_CHAT_MODEL,
+    embedModel: env.OLLAMA_EMBED_MODEL,
+  },
+  embeddings: {
+    dimensions: env.EMBEDDING_DIMENSIONS,
+  },
   nl2sql: {
     fallbackEnabled: env.NL2SQL_FALLBACK_ENABLED,
     topKExamples: env.NL2SQL_TOP_K_EXAMPLES,
@@ -70,6 +81,8 @@ export const config = {
     semanticCacheTtlSeconds: env.NL2SQL_SEMANTIC_CACHE_TTL_SECONDS,
     conversationTtlSeconds: env.NL2SQL_CONVERSATION_TTL_SECONDS,
     maxHistory: env.NL2SQL_MAX_HISTORY,
+    enableAnalyst: env.NL2SQL_ENABLE_ANALYST,
+    enableSuggestions: env.NL2SQL_ENABLE_SUGGESTIONS,
   },
   alerting: {
     slackWebhookUrl: env.SLACK_WEBHOOK_URL,

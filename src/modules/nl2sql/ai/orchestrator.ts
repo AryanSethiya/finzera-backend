@@ -18,7 +18,7 @@ import { QueryEnricher } from './query-enricher.js';
 import { SQLGenerator } from './sql-generator.js';
 import { SQLValidator } from './sql-validator.js';
 import { SQLExecutor } from './sql-executor.js';
-import { AnalystAgent } from './analyst-agent.js';
+import { AnalystAgent, type AnalystInsight } from './analyst-agent.js';
 import { ProactiveAgent } from './proactive-agent.js';
 import { NL2SQLEventPublisher } from '../../../queues/nl2sql-publisher.js';
 import { config } from '@config/index.js';
@@ -162,6 +162,7 @@ export class OrchestratorAgent {
             workspaceId,
             userId,
             traceId,
+            enriched: enrichedQuery,
             errorHint: lastError?.message,
             previousSql: lastGeneratedSql
           });
@@ -183,21 +184,30 @@ export class OrchestratorAgent {
             throw new Error(execution.error || 'SQL execution failed');
           }
 
-          // STEP 7: Generate Specialist Insights (Analyst Layer)
-          const insight = await this.analystAgent.generateInsight(
-            query,
-            execution.data,
-            validation.validatedSql,
-            workspaceId
-          );
+          // STEP 7: Analyst insights (optional — off by default for local/soft-launch speed)
+          let insight: AnalystInsight = {
+            answer: sqlResult.explanation || `Found ${execution.rowCount} result(s).`,
+          };
 
-          // STEP 8: Proactive Suggestions (Next Best Questions)
-          const historyContext = await this.conversationStore.getContextForPrompt(userId, 2);
-          const suggestions = await this.proactiveAgent.generateSuggestions(
-            query,
-            insight.answer,
-            historyContext
-          );
+          if (config.nl2sql.enableAnalyst) {
+            insight = await this.analystAgent.generateInsight(
+              query,
+              execution.data,
+              validation.validatedSql,
+              workspaceId
+            );
+          }
+
+          // STEP 8: Proactive suggestions (optional)
+          let suggestions: string[] = [];
+          if (config.nl2sql.enableSuggestions) {
+            const historyContext = await this.conversationStore.getContextForPrompt(userId, 2);
+            suggestions = await this.proactiveAgent.generateSuggestions(
+              query,
+              insight.answer,
+              historyContext
+            );
+          }
 
           const result: OrchestratorResult = {
             sql: validation.validatedSql,

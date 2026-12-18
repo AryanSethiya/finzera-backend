@@ -22,13 +22,13 @@ const EXAMPLES: Array<{
 }> = [
   {
     naturalQuery: "How much did I spend this month?",
-    generatedSql: "SELECT SUM(amount) as total_spent, COUNT(*) as transaction_count FROM transactions WHERE workspace_id = '{workspace_id}' AND type = 'debit' AND date >= DATE_TRUNC('month', NOW()) AND date < (DATE_TRUNC('month', NOW()) + INTERVAL '1 month')",
-    explanation: "Total spending for current month using debit transactions",
+    generatedSql: "SELECT SUM(amount) as total_spent, COUNT(*) as transaction_count FROM transactions WHERE workspace_id = '{workspace_id}' AND type = 'expense' AND date >= DATE_TRUNC('month', NOW()) AND date < (DATE_TRUNC('month', NOW()) + INTERVAL '1 month')",
+    explanation: "Total spending for current month using expense transactions",
     isVerified: true,
   },
   {
     naturalQuery: "Show my spending by category",
-    generatedSql: "SELECT c.name as category_name, SUM(t.amount) as total_amount, COUNT(*) as transaction_count FROM transactions t LEFT JOIN categories c ON t.category_id = c.id WHERE t.workspace_id = '{workspace_id}' AND t.type = 'debit' GROUP BY c.id, c.name ORDER BY total_amount DESC",
+    generatedSql: "SELECT c.name as category_name, SUM(t.amount) as total_amount, COUNT(*) as transaction_count FROM transactions t LEFT JOIN categories c ON t.category_id = c.id WHERE t.workspace_id = '{workspace_id}' AND t.type = 'expense' GROUP BY c.id, c.name ORDER BY total_amount DESC",
     explanation: "Spending breakdown grouped by category with totals",
     isVerified: true,
   },
@@ -40,31 +40,31 @@ const EXAMPLES: Array<{
   },
   {
     naturalQuery: "Show transactions at Starbucks",
-    generatedSql: "SELECT * FROM transactions WHERE workspace_id = '{workspace_id}' AND merchant_name ILIKE '%starbucks%' ORDER BY date DESC LIMIT 100",
+    generatedSql: "SELECT * FROM transactions WHERE workspace_id = '{workspace_id}' AND merchant ILIKE '%starbucks%' ORDER BY date DESC LIMIT 100",
     explanation: "All transactions at Starbucks merchant",
     isVerified: true,
   },
   {
     naturalQuery: "How much did I spend on food last month?",
-    generatedSql: "SELECT SUM(t.amount) as total_spent, COUNT(*) as transaction_count FROM transactions t JOIN categories c ON t.category_id = c.id WHERE t.workspace_id = '{workspace_id}' AND t.type = 'debit' AND c.name ILIKE '%food%' AND t.date >= DATE_TRUNC('month', NOW() - INTERVAL '1 month') AND t.date < DATE_TRUNC('month', NOW())",
+    generatedSql: "SELECT SUM(t.amount) as total_spent, COUNT(*) as transaction_count FROM transactions t JOIN categories c ON t.category_id = c.id WHERE t.workspace_id = '{workspace_id}' AND t.type = 'expense' AND c.name ILIKE '%food%' AND t.date >= DATE_TRUNC('month', NOW() - INTERVAL '1 month') AND t.date < DATE_TRUNC('month', NOW())",
     explanation: "Food category spending for last month",
     isVerified: true,
   },
   {
     naturalQuery: "Show my top 10 merchants by spending",
-    generatedSql: "SELECT merchant_name, SUM(amount) as total_spent, COUNT(*) as transaction_count FROM transactions WHERE workspace_id = '{workspace_id}' AND type = 'debit' AND merchant_name IS NOT NULL GROUP BY merchant_name ORDER BY total_spent DESC LIMIT 10",
+    generatedSql: "SELECT merchant, SUM(amount) as total_spent, COUNT(*) as transaction_count FROM transactions WHERE workspace_id = '{workspace_id}' AND type = 'expense' AND merchant IS NOT NULL GROUP BY merchant ORDER BY total_spent DESC LIMIT 10",
     explanation: "Top 10 merchants ranked by total spending",
     isVerified: true,
   },
   {
     naturalQuery: "What was my spending trend over the past 30 days?",
-    generatedSql: "SELECT DATE(date) as transaction_date, SUM(amount) as daily_total, COUNT(*) as daily_count FROM transactions WHERE workspace_id = '{workspace_id}' AND type = 'debit' AND date >= NOW() - INTERVAL '30 days' GROUP BY DATE(date) ORDER BY transaction_date",
+    generatedSql: "SELECT DATE(date) as transaction_date, SUM(amount) as daily_total, COUNT(*) as daily_count FROM transactions WHERE workspace_id = '{workspace_id}' AND type = 'expense' AND date >= NOW() - INTERVAL '30 days' GROUP BY DATE(date) ORDER BY transaction_date",
     explanation: "Daily spending totals for trend analysis over 30 days",
     isVerified: true,
   },
   {
     naturalQuery: "Compare my spending this month vs last month",
-    generatedSql: "SELECT TO_CHAR(date, 'YYYY-MM') as month, SUM(amount) as total_spent, COUNT(*) as transaction_count FROM transactions WHERE workspace_id = '{workspace_id}' AND type = 'debit' AND date >= DATE_TRUNC('month', NOW() - INTERVAL '1 month') GROUP BY TO_CHAR(date, 'YYYY-MM') ORDER BY month",
+    generatedSql: "SELECT TO_CHAR(date, 'YYYY-MM') as month, SUM(amount) as total_spent, COUNT(*) as transaction_count FROM transactions WHERE workspace_id = '{workspace_id}' AND type = 'expense' AND date >= DATE_TRUNC('month', NOW() - INTERVAL '1 month') GROUP BY TO_CHAR(date, 'YYYY-MM') ORDER BY month",
     explanation: "Monthly spending comparison for current and previous month",
     isVerified: true,
   },
@@ -76,8 +76,8 @@ const EXAMPLES: Array<{
   },
   {
     naturalQuery: "What is my total income this year?",
-    generatedSql: "SELECT SUM(amount) as total_income, COUNT(*) as transaction_count FROM transactions WHERE workspace_id = '{workspace_id}' AND type = 'credit' AND date >= DATE_TRUNC('year', NOW())",
-    explanation: "Total income (credit transactions) for current year",
+    generatedSql: "SELECT SUM(amount) as total_income, COUNT(*) as transaction_count FROM transactions WHERE workspace_id = '{workspace_id}' AND type = 'income' AND date >= DATE_TRUNC('year', NOW())",
+    explanation: "Total income (income transactions) for current year",
     isVerified: true,
   },
   {
@@ -88,7 +88,7 @@ const EXAMPLES: Array<{
   },
   {
     naturalQuery: "How many transactions did I have this week?",
-    generatedSql: "SELECT COUNT(*) as transaction_count, SUM(amount) as total_amount FROM transactions WHERE workspace_id = '{workspace_id}' AND type = 'debit' AND date >= DATE_TRUNC('week', NOW())",
+    generatedSql: "SELECT COUNT(*) as transaction_count, SUM(amount) as total_amount FROM transactions WHERE workspace_id = '{workspace_id}' AND type = 'expense' AND date >= DATE_TRUNC('week', NOW())",
     explanation: "Transaction count and total for current week",
     isVerified: true,
   },
@@ -100,13 +100,13 @@ const EXAMPLES: Array<{
   },
   {
     naturalQuery: "Show spending breakdown by account",
-    generatedSql: "SELECT a.name as account_name, a.type as account_type, SUM(t.amount) as total_spent, COUNT(*) as transaction_count FROM transactions t JOIN accounts a ON t.account_id = a.id WHERE t.workspace_id = '{workspace_id}' AND t.type = 'debit' GROUP BY a.id, a.name, a.type ORDER BY total_spent DESC",
+    generatedSql: "SELECT a.name as account_name, a.type as account_type, SUM(t.amount) as total_spent, COUNT(*) as transaction_count FROM transactions t JOIN accounts a ON t.account_id = a.id WHERE t.workspace_id = '{workspace_id}' AND t.type = 'expense' GROUP BY a.id, a.name, a.type ORDER BY total_spent DESC",
     explanation: "Spending breakdown grouped by account",
     isVerified: true,
   },
   {
     naturalQuery: "What was my average transaction amount this month?",
-    generatedSql: "SELECT AVG(amount) as average_amount, MIN(amount) as min_amount, MAX(amount) as max_amount FROM transactions WHERE workspace_id = '{workspace_id}' AND type = 'debit' AND date >= DATE_TRUNC('month', NOW())",
+    generatedSql: "SELECT AVG(amount) as average_amount, MIN(amount) as min_amount, MAX(amount) as max_amount FROM transactions WHERE workspace_id = '{workspace_id}' AND type = 'expense' AND date >= DATE_TRUNC('month', NOW())",
     explanation: "Average, minimum, and maximum transaction amounts for current month",
     isVerified: true,
   },

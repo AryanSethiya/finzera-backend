@@ -96,6 +96,8 @@ export const importCsvSchema = z.object({
   accountId: z.string().uuid('Invalid account ID').optional(),
   currency: currencySchema.optional(),
   skipIfUnchanged: z.boolean().default(true),
+  /** Map unknown CSV category labels → existing category UUID or known category name */
+  categoryMappings: z.record(z.string(), z.string().min(1)).optional(),
 });
 
 export const bulkCreateTransactionsSchema = z.object({

@@ -5,25 +5,21 @@
  * the retrieved data, and conversation history.
  */
 
-import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { PromptTemplate } from '@langchain/core/prompts';
 import { StringOutputParser } from '@langchain/core/output_parsers';
-import { config } from '@config/index.js';
+import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { logger } from '@utils/logger.js';
+import { createChatModel } from './llm.js';
 
 export interface ProactiveContext {
   suggestions: string[];
 }
 
 export class ProactiveAgent {
-  private llm: ChatGoogleGenerativeAI;
+  private llm: BaseChatModel;
 
   constructor() {
-    this.llm = new ChatGoogleGenerativeAI({
-      apiKey: config.gemini.apiKey,
-      model: config.gemini.model,
-      temperature: 0.4, // Slightly higher for variety in suggestions
-    });
+    this.llm = createChatModel(0.4);
   }
 
   /**

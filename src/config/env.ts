@@ -71,6 +71,13 @@ const envSchema = z.object({
   GEMINI_API_KEY: optionalString,
   GOOGLE_AI_MODEL: z.string().default('gemini-1.5-pro'),
 
+  // Local / cloud LLM provider for NL2SQL
+  LLM_PROVIDER: z.enum(['ollama', 'gemini']).default('ollama'),
+  OLLAMA_BASE_URL: z.string().url().default('http://localhost:11434'),
+  OLLAMA_CHAT_MODEL: z.string().default('qwen2.5-coder:3b'),
+  OLLAMA_EMBED_MODEL: z.string().default('nomic-embed-text'),
+  EMBEDDING_DIMENSIONS: z.coerce.number().int().positive().default(768),
+
   // CORS
   CORS_ORIGIN: z.string().default('*'),
 
@@ -84,6 +91,8 @@ const envSchema = z.object({
   NL2SQL_SEMANTIC_CACHE_TTL_SECONDS: z.coerce.number().default(900),
   NL2SQL_CONVERSATION_TTL_SECONDS: z.coerce.number().default(1800),
   NL2SQL_MAX_HISTORY: z.coerce.number().default(10),
+  NL2SQL_ENABLE_ANALYST: z.coerce.boolean().default(false),
+  NL2SQL_ENABLE_SUGGESTIONS: z.coerce.boolean().default(false),
 
   // Alerting
   SLACK_WEBHOOK_URL: optionalUrl,

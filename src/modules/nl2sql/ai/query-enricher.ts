@@ -6,6 +6,7 @@
  */
 
 import { logger } from '@utils/logger.js';
+import { toDateOnly } from './sql-enrichment.js';
 
 export interface EnrichedQuery {
   originalQuery: string;
@@ -14,6 +15,8 @@ export interface EnrichedQuery {
     dates?: DateRange;
     categories?: string[];
     merchants?: string[];
+    /** Free-text terms (e.g. tea, chai) to search merchant/description/category */
+    searchTerms?: string[];
     amounts?: AmountRange;
     accounts?: string[];
   };
@@ -44,10 +47,11 @@ export class QueryEnricher {
     const normalizedQuery = this.normalizeQuery(query);
 
     // Extract all entities in parallel
-    const [dates, categories, merchants, amounts, accounts] = await Promise.all([
+    const [dates, categories, merchants, searchTerms, amounts, accounts] = await Promise.all([
       this.extractDateRange(query),
       this.extractCategories(query),
       this.extractMerchants(query),
+      Promise.resolve(this.extractSearchTerms(query)),
       this.extractAmounts(query),
       this.extractAccounts(query),
     ]);
@@ -55,10 +59,13 @@ export class QueryEnricher {
     // Map natural language to column names
     const columnMappings = this.mapColumns(query);
 
-    // Resolve temporal references
+    // Resolve temporal references (only when a relative phrase was present)
     const temporalResolution = this.resolveTemporalReferences(query, dates);
 
-    logger.debug({ workspaceId, entities: { dates, categories, merchants, amounts, accounts } }, 'Query enriched');
+    logger.debug(
+      { workspaceId, entities: { dates, categories, merchants, searchTerms, amounts, accounts } },
+      'Query enriched'
+    );
 
     return {
       originalQuery: query,
@@ -67,6 +74,7 @@ export class QueryEnricher {
         dates,
         categories,
         merchants,
+        searchTerms,
         amounts,
         accounts,
       },
@@ -123,15 +131,15 @@ export class QueryEnricher {
       {
         pattern: /\bthis month\b/i,
         resolver: () => ({
-          startDate: new Date(now.getFullYear(), now.getMonth(), 1).toISOString(),
-          endDate: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59).toISOString(),
+          startDate: toDateOnly(new Date(now.getFullYear(), now.getMonth(), 1)),
+          endDate: toDateOnly(new Date(now.getFullYear(), now.getMonth() + 1, 0)),
         }),
       },
       {
         pattern: /\blast month\b/i,
         resolver: () => ({
-          startDate: new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString(),
-          endDate: new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59).toISOString(),
+          startDate: toDateOnly(new Date(now.getFullYear(), now.getMonth() - 1, 1)),
+          endDate: toDateOnly(new Date(now.getFullYear(), now.getMonth(), 0)),
         }),
       },
       {
@@ -142,8 +150,8 @@ export class QueryEnricher {
           const endOfWeek = new Date(startOfWeek);
           endOfWeek.setDate(startOfWeek.getDate() + 6);
           return {
-            startDate: startOfWeek.toISOString(),
-            endDate: endOfWeek.toISOString(),
+            startDate: toDateOnly(startOfWeek),
+            endDate: toDateOnly(endOfWeek),
           };
         },
       },
@@ -155,30 +163,30 @@ export class QueryEnricher {
           const endOfWeek = new Date(startOfWeek);
           endOfWeek.setDate(startOfWeek.getDate() + 6);
           return {
-            startDate: startOfWeek.toISOString(),
-            endDate: endOfWeek.toISOString(),
+            startDate: toDateOnly(startOfWeek),
+            endDate: toDateOnly(endOfWeek),
           };
         },
       },
       {
         pattern: /\bthis year\b|\bytd\b/i,
         resolver: () => ({
-          startDate: new Date(now.getFullYear(), 0, 1).toISOString(),
-          endDate: now.toISOString(),
+          startDate: toDateOnly(new Date(now.getFullYear(), 0, 1)),
+          endDate: toDateOnly(now),
         }),
       },
       {
         pattern: /\blast year\b/i,
         resolver: () => ({
-          startDate: new Date(now.getFullYear() - 1, 0, 1).toISOString(),
-          endDate: new Date(now.getFullYear() - 1, 11, 31, 23, 59, 59).toISOString(),
+          startDate: toDateOnly(new Date(now.getFullYear() - 1, 0, 1)),
+          endDate: toDateOnly(new Date(now.getFullYear() - 1, 11, 31)),
         }),
       },
       {
         pattern: /\btoday\b/i,
         resolver: () => ({
-          startDate: new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString(),
-          endDate: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59).toISOString(),
+          startDate: toDateOnly(new Date(now.getFullYear(), now.getMonth(), now.getDate())),
+          endDate: toDateOnly(new Date(now.getFullYear(), now.getMonth(), now.getDate())),
         }),
       },
       {
@@ -186,10 +194,16 @@ export class QueryEnricher {
         resolver: (): DateRange => {
           const yesterday = new Date(now);
           yesterday.setDate(yesterday.getDate() - 1);
-          return {
-            startDate: new Date(yesterday.getFullYear(), yesterday.getMonth(), yesterday.getDate()).toISOString(),
-            endDate: new Date(yesterday.getFullYear(), yesterday.getMonth(), yesterday.getDate(), 23, 59, 59).toISOString(),
-          };
+          const day = toDateOnly(yesterday);
+          return { startDate: day, endDate: day };
+        },
+      },
+      {
+        pattern: /\blast\s+30\s+days\b|\bpast\s+30\s+days\b/i,
+        resolver: (): DateRange => {
+          const start = new Date(now);
+          start.setDate(start.getDate() - 30);
+          return { startDate: toDateOnly(start), endDate: toDateOnly(now) };
         },
       },
       {
@@ -203,8 +217,8 @@ export class QueryEnricher {
           const startDate = new Date(now);
           startDate.setDate(startDate.getDate() - days);
           return {
-            startDate: startDate.toISOString(),
-            endDate: now.toISOString(),
+            startDate: toDateOnly(startDate),
+            endDate: toDateOnly(now),
           };
         },
       },
@@ -220,45 +234,71 @@ export class QueryEnricher {
       }
     }
 
-    // Default: last 30 days
-    const thirtyDaysAgo = new Date(now);
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    return {
-      startDate: thirtyDaysAgo.toISOString(),
-      endDate: now.toISOString(),
-    };
+    // No relative phrase — leave dates unset so the LLM is not forced to a window
+    return undefined;
   }
 
   /**
    * Extract category names from query
    */
   private async extractCategories(query: string): Promise<string[] | undefined> {
-    const categoryPatterns = [
-      /(?:category|spent on|at|for)\s+["']?(\w+(?:\s+\w+)*)["']?/i,
-      /(?:food|groceries|transport|entertainment|utilities|shopping|travel|health|education)/i,
-    ];
-
     const categories: string[] = [];
 
-    // Pattern 1: Explicit category mentions
-    const explicitMatch = query.match(categoryPatterns[0]);
-    if (explicitMatch && explicitMatch[1]) {
-      const category = explicitMatch[1].trim();
-      // Exclude common false positives
-      if (!['much', 'many', 'long', 'often'].includes(category)) {
-        categories.push(category);
+    // "spent on X" / "on X" / "for X"
+    const onMatch = query.match(/\b(?:spent\s+on|on|for)\s+["']?([a-z0-9][\w/-]*(?:\s+[a-z0-9][\w/-]*){0,2})["']?/i);
+    if (onMatch?.[1]) {
+      const raw = onMatch[1].trim();
+      const stop = new Set(['much', 'many', 'long', 'often', 'the', 'a', 'an', 'my', 'this', 'that', 'me']);
+      for (const part of raw.split(/[/,]+/).map((p) => p.trim()).filter(Boolean)) {
+        if (!stop.has(part.toLowerCase())) {
+          categories.push(part.toLowerCase());
+        }
       }
     }
 
-    // Pattern 2: Known category keywords
-    const knownCategories = ['food', 'groceries', 'transport', 'entertainment', 'utilities', 'shopping', 'travel', 'health', 'education', 'restaurant', 'coffee', 'gas', 'parking'];
+    const knownCategories = [
+      'food', 'groceries', 'transport', 'entertainment', 'utilities', 'shopping', 'travel',
+      'health', 'education', 'restaurant', 'coffee', 'tea', 'chai', 'gas', 'parking',
+    ];
     for (const cat of knownCategories) {
       if (new RegExp(`\\b${cat}\\b`, 'i').test(query)) {
         categories.push(cat);
       }
     }
 
-    return categories.length > 0 ? categories : undefined;
+    const unique = [...new Set(categories)];
+    return unique.length > 0 ? unique : undefined;
+  }
+
+  /**
+   * Free-text terms for merchant / description / category ILIKE search
+   */
+  private extractSearchTerms(query: string): string[] | undefined {
+    const terms = new Set<string>();
+    const stop = new Set([
+      'how', 'much', 'did', 'i', 'spend', 'spent', 'this', 'last', 'month', 'week', 'year',
+      'on', 'for', 'the', 'a', 'an', 'my', 'me', 'show', 'what', 'is', 'are', 'total',
+      'top', 'days', 'past', 'and', 'or', 'of', 'in', 'at', 'to', 'from',
+    ]);
+
+    // Slash compounds: chai/tea
+    for (const m of query.matchAll(/\b([a-z]{2,})\/([a-z]{2,})\b/gi)) {
+      terms.add(m[1].toLowerCase());
+      terms.add(m[2].toLowerCase());
+    }
+
+    // after "on" / "for" / "spent on"
+    const afterOn = query.match(/\b(?:spent\s+on|on|for)\s+["']?([^?"']+)["']?/i);
+    if (afterOn?.[1]) {
+      for (const part of afterOn[1].split(/[\s/,]+/)) {
+        const t = part.toLowerCase().replace(/[^a-z0-9-]/g, '');
+        if (t.length >= 2 && !stop.has(t)) {
+          terms.add(t);
+        }
+      }
+    }
+
+    return terms.size > 0 ? [...terms] : undefined;
   }
 
   /**
@@ -392,22 +432,24 @@ export class QueryEnricher {
     resolvedPhrases: Record<string, string>;
   } {
     const resolvedPhrases: Record<string, string> = {};
-    const now = new Date();
 
-    // Track which phrases were resolved
-    const phrasePatterns: Array<{ pattern: RegExp; phrase: string; iso: string }> = [
-      { pattern: /\bthis month\b/i, phrase: 'this month', iso: new Date(now.getFullYear(), now.getMonth(), 1).toISOString() },
-      { pattern: /\blast month\b/i, phrase: 'last month', iso: new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString() },
-      { pattern: /\bthis week\b/i, phrase: 'this week', iso: 'current week start' },
-      { pattern: /\blast week\b/i, phrase: 'last week', iso: 'last week start' },
-      { pattern: /\btoday\b/i, phrase: 'today', iso: new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString() },
-      { pattern: /\byesterday\b/i, phrase: 'yesterday', iso: 'yesterday' },
-      { pattern: /\bytd\b/i, phrase: 'YTD', iso: new Date(now.getFullYear(), 0, 1).toISOString() },
+    const phrasePatterns: Array<{ pattern: RegExp; phrase: string }> = [
+      { pattern: /\bthis month\b/i, phrase: 'this month' },
+      { pattern: /\blast month\b/i, phrase: 'last month' },
+      { pattern: /\bthis week\b/i, phrase: 'this week' },
+      { pattern: /\blast week\b/i, phrase: 'last week' },
+      { pattern: /\btoday\b/i, phrase: 'today' },
+      { pattern: /\byesterday\b/i, phrase: 'yesterday' },
+      { pattern: /\bytd\b|\bthis year\b/i, phrase: 'YTD' },
+      { pattern: /\blast\s+30\s+days\b|\bpast\s+30\s+days\b/i, phrase: 'last 30 days' },
+      { pattern: /\bpast\s+\d+\s+(days?|weeks?|months?)\b/i, phrase: 'past N period' },
     ];
 
-    for (const { pattern, phrase, iso } of phrasePatterns) {
+    for (const { pattern, phrase } of phrasePatterns) {
       if (pattern.test(query)) {
-        resolvedPhrases[phrase] = iso;
+        resolvedPhrases[phrase] = dateRange
+          ? `${dateRange.startDate} → ${dateRange.endDate}`
+          : 'resolved';
       }
     }
 

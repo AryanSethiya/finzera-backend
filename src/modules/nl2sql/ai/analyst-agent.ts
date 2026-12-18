@@ -5,11 +5,11 @@
  * using Google Gemini Pro.
  */
 
-import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { PromptTemplate } from '@langchain/core/prompts';
 import { StringOutputParser } from '@langchain/core/output_parsers';
-import { config } from '@config/index.js';
+import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { logger } from '@utils/logger.js';
+import { createChatModel } from './llm.js';
 
 export interface AnalystInsight {
   answer: string;
@@ -22,14 +22,10 @@ export interface AnalystInsight {
 }
 
 export class AnalystAgent {
-  private llm: ChatGoogleGenerativeAI;
+  private llm: BaseChatModel;
 
   constructor() {
-    this.llm = new ChatGoogleGenerativeAI({
-      apiKey: config.gemini.apiKey,
-      model: config.gemini.model,
-      temperature: 0.2,
-    });
+    this.llm = createChatModel(0.2);
   }
 
   /**

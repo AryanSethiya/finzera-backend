@@ -136,10 +136,20 @@ export class TransactionsService {
     await this.audit.logAction(workspaceId, userId, 'DELETE', 'CATEGORY', categoryId);
   }
 
+  /**
+   * Idempotent seed: creates any missing DEFAULT_CATEGORIES for the workspace.
+   * Existing categories (matched by name) are left untouched.
+   */
   async seedWorkspaceCategories(workspaceId: string): Promise<void> {
     const parentMap = new Map<string, string>();
-    const rootCategories = DEFAULT_CATEGORIES.filter(c => !c.parentName);
+    const existing = await this.repository.findCategoriesByWorkspaceId(workspaceId);
+    for (const cat of existing) {
+      parentMap.set(cat.name, cat.id);
+    }
+
+    const rootCategories = DEFAULT_CATEGORIES.filter((c) => !c.parentName);
     for (const cat of rootCategories) {
+      if (parentMap.has(cat.name)) continue;
       const created = await this.repository.createCategory(workspaceId, {
         name: cat.name,
         icon: cat.icon,
@@ -149,21 +159,21 @@ export class TransactionsService {
       parentMap.set(cat.name, created.id);
     }
 
-    const childCategories = DEFAULT_CATEGORIES.filter(c => c.parentName);
+    const childCategories = DEFAULT_CATEGORIES.filter((c) => c.parentName);
     for (const cat of childCategories) {
+      if (parentMap.has(cat.name)) continue;
       const parentName = cat.parentName;
-      if (parentName) {
-        const parentId = parentMap.get(parentName);
-        if (parentId) {
-          await this.repository.createCategory(workspaceId, {
-            name: cat.name,
-            icon: cat.icon,
-            color: cat.color,
-            parentId,
-            isSystem: true,
-          });
-        }
-      }
+      if (!parentName) continue;
+      const parentId = parentMap.get(parentName);
+      if (!parentId) continue;
+      const created = await this.repository.createCategory(workspaceId, {
+        name: cat.name,
+        icon: cat.icon,
+        color: cat.color,
+        parentId,
+        isSystem: true,
+      });
+      parentMap.set(cat.name, created.id);
     }
   }
 
@@ -353,13 +363,31 @@ export class TransactionsService {
   async importCsv(
     workspaceId: string,
     userId: string,
-    input: { csv: string; accountId?: string; currency?: string; skipIfUnchanged?: boolean }
+    input: {
+      csv: string;
+      accountId?: string;
+      currency?: string;
+      skipIfUnchanged?: boolean;
+      categoryMappings?: Record<string, string>;
+    }
   ): Promise<{
     imported: number;
     failed: number;
     skipped: boolean;
     contentHash: string;
     errors: { row: number; message: string }[];
+    unmapped: Array<{
+      row: number;
+      categoryName: string;
+      date: string;
+      amount: string;
+      type: 'income' | 'expense';
+      description: string;
+      merchant?: string;
+      currency?: string;
+      notes?: string;
+      accountId?: string;
+    }>;
     transactionIds: string[];
   }> {
     const contentHash = crypto.createHash('sha256').update(input.csv).digest('hex');
@@ -378,6 +406,7 @@ export class TransactionsService {
           skipped: true,
           contentHash,
           errors: [],
+          unmapped: [],
           transactionIds: [],
         };
       }
@@ -393,17 +422,53 @@ export class TransactionsService {
     const parsed = parseTransactionCsv(input.csv);
     const categories = await this.repository.findCategoriesByWorkspaceId(workspaceId);
     const categoryByName = new Map(categories.map((c) => [c.name.toLowerCase(), c.id]));
+    const categoryById = new Map(categories.map((c) => [c.id, c.id]));
+
+    const resolveCategoryId = (rawName: string | undefined): string | undefined => {
+      if (!rawName) return undefined;
+      const direct = categoryByName.get(rawName.toLowerCase());
+      if (direct) return direct;
+
+      const mapped =
+        input.categoryMappings?.[rawName] ??
+        input.categoryMappings?.[rawName.toLowerCase()];
+      if (!mapped) return undefined;
+
+      if (categoryById.has(mapped)) return mapped;
+      return categoryByName.get(mapped.toLowerCase());
+    };
 
     const rowErrors = [...parsed.errors];
+    const unmapped: Array<{
+      row: number;
+      categoryName: string;
+      date: string;
+      amount: string;
+      type: 'income' | 'expense';
+      description: string;
+      merchant?: string;
+      currency?: string;
+      notes?: string;
+      accountId?: string;
+    }> = [];
     const transactionIds: string[] = [];
 
     for (const row of parsed.rows) {
       try {
-        const categoryId = row.categoryName
-          ? categoryByName.get(row.categoryName.toLowerCase())
-          : undefined;
+        const categoryId = resolveCategoryId(row.categoryName);
         if (row.categoryName && !categoryId) {
-          rowErrors.push({ row: row.rowNumber, message: `Unknown category: ${row.categoryName}` });
+          unmapped.push({
+            row: row.rowNumber,
+            categoryName: row.categoryName,
+            date: row.date,
+            amount: row.amount,
+            type: row.type,
+            description: row.description,
+            merchant: row.merchant,
+            currency: row.currency,
+            notes: row.notes,
+            accountId: row.accountId || input.accountId,
+          });
           continue;
         }
 
@@ -426,8 +491,8 @@ export class TransactionsService {
       }
     }
 
-    if (transactionIds.length > 0) {
-      // Stamp import content hash for idempotent re-imports (also busts NL2SQL cache)
+    // Only stamp idempotency hash when nothing is left for the user to map
+    if (transactionIds.length > 0 && unmapped.length === 0) {
       await db
         .insert(workspaceSyncHashes)
         .values({
@@ -448,10 +513,11 @@ export class TransactionsService {
 
     return {
       imported: transactionIds.length,
-      failed: rowErrors.length,
+      failed: rowErrors.length + unmapped.length,
       skipped: false,
       contentHash,
       errors: rowErrors,
+      unmapped,
       transactionIds,
     };
   }

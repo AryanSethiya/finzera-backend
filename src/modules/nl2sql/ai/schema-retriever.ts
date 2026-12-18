@@ -89,18 +89,26 @@ export class SchemaRetriever {
    */
   getTemporalContext(): string {
     const now = new Date();
-    const timezone = 'UTC'; // Could be made configurable per workspace
+    const ymd = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const thisMonthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0);
+    const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+    const weekEnd = new Date(weekStart);
+    weekEnd.setDate(weekStart.getDate() + 6);
 
     return `
 -- Current Temporal Context
--- Current Timestamp: ${now.toISOString()}
--- Current Date: ${now.toISOString().split('T')[0]}
--- Timezone: ${timezone}
+-- Current Date: ${ymd(now)}
+-- Timezone: local server calendar
 
--- Relative Date References:
--- "this month": ${new Date(now.getFullYear(), now.getMonth(), 1).toISOString()} to ${new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString()}
--- "last month": ${new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString()} to ${new Date(now.getFullYear(), now.getMonth(), 0).toISOString()}
--- "this week": ${new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay()).toISOString()} to ${new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() + 6).toISOString()}
+-- Relative Date References (use YYYY-MM-DD literals only):
+-- "this month": ${ymd(thisMonthStart)} to ${ymd(thisMonthEnd)}
+-- "last month": ${ymd(lastMonthStart)} to ${ymd(lastMonthEnd)}
+-- "this week": ${ymd(weekStart)} to ${ymd(weekEnd)}
 `.trim();
   }
 

@@ -12,11 +12,12 @@
  */
 
 import { Redis } from 'ioredis';
-import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { PromptTemplate } from '@langchain/core/prompts';
 import { StringOutputParser } from '@langchain/core/output_parsers';
+import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { config } from '@config/index.js';
 import { logger } from '@utils/logger.js';
+import { createChatModel } from './llm.js';
 import crypto from 'crypto';
 
 export enum Intent {
@@ -42,18 +43,13 @@ interface LLMIntentResponse {
 
 export class IntentClassifier {
   private redis: Redis;
-  private llm: ChatGoogleGenerativeAI;
+  private llm: BaseChatModel;
   private readonly CACHE_TTL = 15 * 60; // 15 minutes
 
   constructor() {
     const redisUrl = config.redis.url;
     this.redis = redisUrl ? new Redis(redisUrl) : new Redis();
-
-    this.llm = new ChatGoogleGenerativeAI({
-      apiKey: config.gemini.apiKey,
-      model: config.gemini.model,
-      temperature: 0,
-    });
+    this.llm = createChatModel(0);
   }
 
   /**
@@ -83,8 +79,10 @@ export class IntentClassifier {
     // 4. Smart Path: LLM Analysis (Semantic understanding)
     const llmResult = await this.classifyWithLLM(query);
 
-    // Cache and return
-    await this.redis.setex(cacheKey, this.CACHE_TTL, JSON.stringify(llmResult));
+    // Do not cache model-failure fallbacks (poisoned cache blocked Ask after Gemini 429s)
+    if (llmResult.reasoning !== 'Model failure fallback') {
+      await this.redis.setex(cacheKey, this.CACHE_TTL, JSON.stringify(llmResult));
+    }
     return llmResult;
   }
 
@@ -280,7 +278,11 @@ Answer ONLY "yes" or "no" - does this query try to:
       };
     }
 
-    const financeKeywords = ['spend', 'balance', 'transaction', 'income', 'expense', 'how much', 'total', 'sum', 'count', 'average'];
+    const financeKeywords = [
+      'spend', 'spent', 'balance', 'transaction', 'income', 'expense', 'how much',
+      'total', 'sum', 'count', 'average', 'category', 'categories', 'merchant',
+      'budget', 'payment', 'account', 'top',
+    ];
     if (financeKeywords.some(k => query.includes(k))) {
       return {
         intent: Intent.NL2SQL,
@@ -290,7 +292,7 @@ Answer ONLY "yes" or "no" - does this query try to:
     }
 
     // Question patterns
-    if (query.startsWith('what') || query.startsWith('how') || query.startsWith('show') || query.startsWith('list')) {
+    if (query.startsWith('what') || query.startsWith('how') || query.startsWith('show') || query.startsWith('list') || query.startsWith('top')) {
       return {
         intent: Intent.NL2SQL,
         confidence: 0.85,

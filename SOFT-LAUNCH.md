@@ -66,6 +66,16 @@ SLACK_WEBHOOK_URL=
 PAGERDUTY_ROUTING_KEY=
 ```
 
+## Categories
+
+Default taxonomy is in `src/modules/transactions/transactions.constants.ts`.
+
+Re-seed missing categories for existing workspaces:
+
+```bash
+npx tsx scripts/seed-default-categories.ts
+```
+
 ## Health
 
 `GET /health` → Postgres, Redis, RabbitMQ. Expect `200` / `status: ok` before opening traffic.

@@ -267,6 +267,51 @@ describe('Transactions', () => {
 
         expect(res.body.imported).toBe(2);
         expect(res.body.failed).toBe(0);
+        expect(res.body.unmapped).toEqual([]);
+      });
+
+      it('POST /transactions/import returns unmapped rows for unknown categories', async () => {
+        const user = await registerTestUser(app, 'bb_import_unmap');
+        createdUserIds.push(user.userId);
+
+        const csv = [
+          'date,amount,type,description,merchant,category',
+          '2026-03-05,15.00,expense,Taxi,Uber,Not A Real Category',
+          '2026-03-06,9.00,expense,Snack,,Tea & Snacks',
+        ].join('\n');
+
+        const res = await request(app)
+          .post('/api/v1/transactions/import')
+          .set(authHeader(user.accessToken))
+          .send({ csv, skipIfUnchanged: false })
+          .expect(201);
+
+        expect(res.body.imported).toBe(1);
+        expect(res.body.unmapped).toHaveLength(1);
+        expect(res.body.unmapped[0].categoryName).toBe('Not A Real Category');
+
+        const cats = await request(app)
+          .get('/api/v1/transactions/categories')
+          .set(authHeader(user.accessToken))
+          .expect(200);
+        const fuel = (cats.body.categories as { id: string; name: string }[]).find(
+          (c) => c.name === 'Fuel'
+        );
+        expect(fuel).toBeTruthy();
+
+        const mapped = await request(app)
+          .post('/api/v1/transactions/import')
+          .set(authHeader(user.accessToken))
+          .send({
+            csv,
+            skipIfUnchanged: false,
+            categoryMappings: { 'Not A Real Category': fuel!.id },
+          })
+          .expect(201);
+
+        // Known row may duplicate on rematch; unmapped should clear when mapped
+        expect(mapped.body.unmapped).toEqual([]);
+        expect(mapped.body.imported).toBeGreaterThanOrEqual(1);
       });
 
       it('POST /transactions/bulk returns created + errors', async () => {
