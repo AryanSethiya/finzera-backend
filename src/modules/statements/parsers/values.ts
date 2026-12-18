@@ -93,7 +93,8 @@ export interface ParsedAmount {
   sign: -1 | 0 | 1;
 }
 
-const AMOUNT_BODY = /^\d{1,3}(,\d{2,3})*(\.\d{1,2})?$|^\d+(\.\d{1,2})?$/;
+// Some banks (Indian Bank exports) print three decimals: "20097.260 CR".
+const AMOUNT_BODY = /^\d{1,3}(,\d{2,3})*(\.\d{1,3})?$|^\d+(\.\d{1,3})?$/;
 
 /** Parse a money cell. Returns null for empty cells, dashes, and anything that is not an amount. */
 export function parseAmount(raw: string): ParsedAmount | null {

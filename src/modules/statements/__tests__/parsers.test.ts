@@ -5,6 +5,9 @@ import { detectDateOrder, parseAmount, parseStatementDate } from '../parsers/val
 import { findHeader, gridToRows, linesToRows, mapHeader } from '../parsers/table.js';
 import { detectFileKind, extractStatement } from '../parsers/extract.js';
 import { PdfPasswordError } from '../parsers/pdf.js';
+import { layoutToRows } from '../parsers/layout.js';
+import { extractMerchant } from '../classify/merchant.js';
+import type { PositionedText } from '../parsers/types.js';
 
 const fixture = (name: string): Buffer => fs.readFileSync(path.join(__dirname, 'fixtures', name));
 
@@ -42,6 +45,14 @@ describe('statement values', () => {
     expect(parseAmount('UPI-123')).toBeNull();
   });
 });
+
+/** Text items for a hand-made page: [y, x, text, align] with 'r' meaning x is the right edge. */
+function page(cells: Array<[number, number, string, ('r' | 'l')?]>): PositionedText[] {
+  return cells.map(([y, x, str, align]) => {
+    const w = str.length * 4;
+    return align === 'r' ? { page: 1, x: x - w, x2: x, y, h: 7, str } : { page: 1, x, x2: x + w, y, h: 7, str };
+  });
+}
 
 describe('statement tables', () => {
   it('maps common header names', () => {
@@ -97,6 +108,62 @@ describe('statement tables', () => {
     expect(r2.warnings[0]).toMatch(/did not match/);
   });
 
+  it('reads three-decimal amounts (Indian Bank exports)', () => {
+    expect(parseAmount('20097.260 CR')).toEqual({ value: '20097.26', sign: 1 });
+    expect(parseAmount('1,23,456.785')).toEqual({ value: '123456.79', sign: 0 });
+  });
+
+  it('gives narration centred around the date to the right row, even with no row padding', () => {
+    // Every row: two narration lines, date and amounts centred between them.
+    const items = page([
+      [10, 10, 'Date'], [10, 80, 'Remarks'], [10, 300, 'Withdrawal', 'r'], [10, 360, 'Deposit', 'r'], [10, 430, 'Balance', 'r'],
+      [30, 80, 'UPI/ALPHA STORE/'], [34.5, 10, '04-12-2026'], [34.5, 300, '100.00', 'r'], [34.5, 360, '0.00', 'r'], [34.5, 430, '900.00', 'r'], [39, 80, 'groceries'],
+      [48, 80, 'UPI/BETA PERSON/'], [52.5, 10, '04-12-2026'], [52.5, 300, '0.00', 'r'], [52.5, 360, '50.00', 'r'], [52.5, 430, '950.00', 'r'], [57, 80, 'refund'],
+      [66, 80, 'UPI/GAMMA CAFE/'], [70.5, 10, '05-12-2026'], [70.5, 300, '20.00', 'r'], [70.5, 360, '0.00', 'r'], [70.5, 430, '930.00', 'r'], [75, 80, 'tea'],
+    ]);
+    const r = layoutToRows(items);
+    expect(r.rows.map((x) => [x.description, x.type, x.amount])).toEqual([
+      ['UPI/ALPHA STORE/groceries', 'expense', '100.00'],
+      ['UPI/BETA PERSON/refund', 'income', '50.00'],
+      ['UPI/GAMMA CAFE/tea', 'expense', '20.00'],
+    ]);
+    expect(r.warnings).toEqual([]);
+  });
+
+  it('says so when a dated line has no amount it can read, instead of dropping it silently', () => {
+    const r = gridToRows(
+      [
+        ['01/11/2026', 'SWIGGY', '452.00', ''],
+        ['02/11/2026', 'ZOMATO', 'n/a', ''],
+        ['03/11/2026', 'Interest', '0.00', '0.00'],
+      ],
+      { date: 0, description: 1, debit: 2, credit: 3 },
+      0
+    );
+    expect(r.rows).toHaveLength(1);
+    expect(r.warnings).toEqual([expect.stringMatching(/^1 dated line\(s\) had no amount/)]);
+  });
+
+  it('reads a payment-app statement (date & time, amounts in words of direction)', () => {
+    const items = page([
+      [10, 10, 'Date & time'], [10, 120, 'Transaction details'], [10, 450, 'Amount', 'r'],
+      [30, 10, '01 Mar, 2026'], [30, 120, 'Paid to CORNER PAN SHOP'], [30, 450, '₹40', 'r'],
+      [42, 10, '11:30 AM'], [42, 120, 'UPI Transaction ID: 600000000101'],
+      [54, 135, 'Paid by Sample Bank 1111'],
+      [80, 10, '08 Mar, 2026'], [80, 120, 'Received from Ravi Sharma'], [80, 450, '₹1,035', 'r'],
+      [92, 10, '01:05 PM'], [92, 120, 'UPI Transaction ID: 600000000102'],
+      [104, 135, 'Paid to Other Bank 2222'],
+    ]);
+    const r = layoutToRows(items);
+    expect(r.rows.map((x) => [x.date, x.type, x.amount])).toEqual([
+      ['2026-03-01', 'expense', '40.00'],
+      ['2026-03-08', 'income', '1035.00'],
+    ]);
+    expect(r.rows[0].description).toBe('Paid to CORNER PAN SHOP UPI Transaction ID: 600000000101 Paid by Sample Bank 1111');
+    expect(extractMerchant(r.rows[0].description)).toBe('CORNER PAN SHOP');
+    expect(extractMerchant(r.rows[1].description)).toBe('Ravi Sharma');
+  });
+
   it('falls back to date-led lines when there is no header', () => {
     const { rows } = linesToRows([
       'SOME BANK',
@@ -130,6 +197,21 @@ describe('statement files', () => {
     expect(r.rows.filter((x) => x.type === 'income')).toHaveLength(4);
     expect(r.rows.every((x) => x.balanceOk !== false)).toBe(true);
     expect(r.rows[29]).toMatchObject({ date: '2026-11-28', amount: '712.00', balance: '92905.42' });
+  });
+
+  it('reads an ICICI-style PDF: three-line header, long remarks centred on the date, credits', async () => {
+    const r = await extractStatement(fixture('centered-statement.pdf'), 'pdf');
+    expect(r.method).toBe('pdf-text');
+    expect(r.warnings).toEqual([]);
+    expect(r.rows).toHaveLength(20);
+    expect(r.rows.filter((x) => x.type === 'income').map((x) => x.amount)).toEqual(['450.00', '1.00', '400.00', '300.00', '52000.00', '812.50']);
+    expect(r.rows.every((x) => x.balanceOk === true || x.index === 0)).toBe(true);
+    expect(r.rows[0].description).toBe('UPI/A N Other/XXother@okaxis/trf/SAMPLE BAN/600000000001/ICI0000aaaa1111bbbb2222cccc3333dddd');
+    expect(r.rows[1].description).toBe('UPI/RAVI SHARM/XX0001@ybl/dinner/YES BANK L/600000000002/ICI0000aaaa1111bbbb2222cccc4444');
+    // First row on page 2, and the last row (whose footer must not join it).
+    expect(r.rows[18].description).toBe('UPI/familyacct/XX0012@okicici/trf/HDFC BANK/600000000018/ICI0000aaaa1111bbbb2222dddd9999dddd');
+    expect(r.rows[19]).toMatchObject({ date: '2026-12-14', type: 'income', amount: '812.50', balance: '32973.50' });
+    expect(r.rows[19].description).toBe('RFNDIndian Railways/IRCTC/REFUND/PNR 2456789012/600000000019');
   });
 
   it('asks for the password of a locked PDF, rejects a wrong one, and reads it with the right one', async () => {

@@ -34,6 +34,10 @@ export function extractMerchant(description: string): string {
   const text = description.replace(/\s+/g, ' ').trim();
   if (!text) return '';
 
+  // Payment-app statements: "Paid to CORNER SHOP UPI Transaction ID: ...".
+  const app = text.match(/^(?:paid to|sent to|received from|money sent to|money received from)\s+(.+?)(?=\s+(?:UPI|Transaction|Txn|Paid by|Paid via|Bank|Ref)\b|$)/i);
+  if (app) return tidy(app[1]);
+
   // Card payments: text after the masked card number.
   const pos = text.match(/^(?:POS|ECOM|VPS|PCD)\s*(?:[\dX*]{6,}\s*)?(.+)$/i);
   if (pos) return tidy(pos[1].replace(/\s+\d{2}[/-]\d{2}.*$/, ''));

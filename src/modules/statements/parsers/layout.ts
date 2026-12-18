@@ -9,8 +9,19 @@
  */
 
 import type { PositionedText } from './types.js';
-import { classifyHeaderCell, gridToRows, linesToRows, mapHeader, type ColumnMap, type ColumnRole, type TableResult } from './table.js';
-import { isAmount, type DateOrder } from './values.js';
+import {
+  classifyHeaderCell,
+  FOOTER_TEXT,
+  gridToRows,
+  joinDescription,
+  linesToRows,
+  mapHeader,
+  SKIP_DESCRIPTION,
+  type ColumnMap,
+  type ColumnRole,
+  type TableResult,
+} from './table.js';
+import { detectDateOrder, isAmount, parseStatementDate, type DateOrder } from './values.js';
 
 export interface Chunk extends PositionedText {
   /** The pieces of text this chunk was merged from. */
@@ -100,30 +111,37 @@ interface ColumnSpan {
 
 const RIGHT_ALIGNED: ColumnRole[] = ['debit', 'credit', 'amount', 'balance'];
 
-/** A header line, possibly with its second line ("Withdrawal" / "Amt."). */
-function headerSpans(rawLine: Line, next?: Line): ColumnSpan[] | null {
-  const line: Line = { ...rawLine, chunks: rawLine.chunks.flatMap((c) => splitHeaderChunk(c, rawLine.h)) };
-  const cells = line.chunks.map((c) => c.str);
-  let spans: ColumnSpan[] = line.chunks.map((c) => ({ role: classifyHeaderCell(c.str), x: c.x, x2: c.x2 }));
-  if (!mapHeader(cells)) {
-    // Header split over two lines: join words that sit above each other.
-    if (!next || next.page !== line.page || next.y - line.y > line.h * 2.5) return null;
-    const joined = line.chunks.map((c) => ({ ...c }));
-    for (const n of next.chunks) {
-      const above = joined.find((c) => n.x < c.x2 + 4 && n.x2 > c.x - 4);
-      if (above) {
-        above.str = `${above.str} ${n.str}`;
-        above.x = Math.min(above.x, n.x);
-        above.x2 = Math.max(above.x2, n.x2);
-      } else {
-        joined.push({ ...n });
+/**
+ * A header line, possibly spread over up to three lines ("Value" / "Date",
+ * "Withdrawal Amount" / "(INR )", with a one-line "Transaction Remarks"
+ * centred between them). Returns the column spans and how many lines it used.
+ */
+function headerSpans(lines: Line[], i: number): { spans: ColumnSpan[]; used: number } | null {
+  const first = lines[i];
+  let joined: Chunk[] = first.chunks.flatMap((c) => splitHeaderChunk(c, first.h)).map((c) => ({ ...c }));
+  for (let used = 1; used <= 3; used++) {
+    if (used > 1) {
+      const next = lines[i + used - 1];
+      if (!next || next.page !== first.page || next.y - first.y > first.h * 2.5 * (used - 1)) return null;
+      // Join words that sit above each other; anything else is a column of its own.
+      const merged = joined.map((c) => ({ ...c }));
+      for (const n of next.chunks) {
+        const above = merged.find((c) => n.x < c.x2 + 4 && n.x2 > c.x - 4);
+        if (above) {
+          above.str = `${above.str} ${n.str}`;
+          above.x = Math.min(above.x, n.x);
+          above.x2 = Math.max(above.x2, n.x2);
+        } else {
+          merged.push({ ...n });
+        }
       }
+      joined = merged.sort((a, b) => a.x - b.x);
     }
-    joined.sort((a, b) => a.x - b.x);
-    if (!mapHeader(joined.map((c) => c.str))) return null;
-    spans = joined.map((c) => ({ role: classifyHeaderCell(c.str), x: c.x, x2: c.x2 }));
+    if (mapHeader(joined.map((c) => c.str))) {
+      return { spans: joined.map((c) => ({ role: classifyHeaderCell(c.str), x: c.x, x2: c.x2 })), used };
+    }
   }
-  return spans;
+  return null;
 }
 
 function assignColumn(chunk: PositionedText, spans: ColumnSpan[]): number {
@@ -143,55 +161,182 @@ function assignColumn(chunk: PositionedText, spans: ColumnSpan[]): number {
   return best;
 }
 
+interface BodyLine {
+  line: Line;
+  cells: string[];
+  /** Only narration or reference text: a wrapped line of some row. */
+  textOnly: boolean;
+}
+
 /**
  * Build cells for every line below a header, header by header (a header
- * repeated on each page re-fixes the columns for that page).
+ * repeated on each page re-fixes the columns for that page). Then give every
+ * wrapped narration line to the dated line it belongs to, and hand one grid
+ * row per transaction to gridToRows.
  */
 export function layoutToRows(items: PositionedText[], dateOrder?: DateOrder): TableResult & { headerFound: boolean } {
   const lines = groupLines(items);
-  const grid: string[][] = [];
-  const gapOk: boolean[] = [];
+  // Each section is the body below one header.
+  const sections: Array<{ map: ColumnMap; body: BodyLine[] }> = [];
   let spans: ColumnSpan[] | null = null;
-  let map: ColumnMap | null = null;
-  let prevLine: Line | null = null;
+  let current: (typeof sections)[number] | null = null;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const found = headerSpans(line, lines[i + 1]);
+    const found = headerSpans(lines, i);
     if (found) {
-      const cells = found.map(() => '');
-      const nextMap = mapHeader(found.map((s) => (s.role ? headerLabel(s.role) : '')));
+      const nextMap = mapHeader(found.spans.map((s) => (s.role ? headerLabel(s.role) : '')));
       if (nextMap) {
-        spans = found;
-        map = nextMap;
-        // Skip the second header line if the header used it.
-        if (lines[i + 1] && !mapHeader(line.chunks.flatMap((c) => splitHeaderChunk(c, line.h)).map((c) => c.str))) i++;
-        prevLine = null;
-        grid.push(cells);
-        gapOk.push(false);
+        spans = found.spans;
+        current = { map: nextMap, body: [] };
+        sections.push(current);
+        i += found.used - 1;
         continue;
       }
     }
-    if (!spans || !map) continue;
-    // A new page without its own header keeps the last page's columns. Its first
-    // line is never glued onto the row above (closeToPrev is per page).
+    if (!spans || !current) continue;
     const cells: string[] = spans.map(() => '');
     for (const chunk of line.chunks) {
       const col = assignColumn(chunk, spans);
       if (col >= 0) cells[col] = cells[col] ? `${cells[col]} ${chunk.str}` : chunk.str;
     }
-    const closeToPrev = prevLine !== null && prevLine.page === line.page && line.y - prevLine.y <= Math.max(line.h, prevLine.h) * 1.9;
-    grid.push(cells);
-    gapOk.push(closeToPrev);
-    prevLine = line;
+    const { map } = current;
+    // A time under the date ("10:55 AM") does not make a line a transaction.
+    const isTime = (c: string, idx: number): boolean => idx === map.date && /^\d{1,2}:\d{2}(:\d{2})?\s*([ap]\.?m\.?)?$/i.test(c);
+    const textOnly =
+      cells.every((c, idx) => !c || idx === map.description || idx === map.reference || isTime(c, idx)) && !!cells[map.description ?? -1];
+    current.body.push({ line, cells, textOnly });
   }
 
-  if (!map) {
+  if (sections.length === 0) {
     const text = lines.map((l) => l.chunks.map((c) => c.str).join(' '));
     return { ...linesToRows(text, dateOrder), headerFound: false };
   }
-  const result = gridToRows(grid, map, 0, { dateOrder, allowContinuation: (idx) => gapOk[idx] === true });
+
+  const map = sections[0].map;
+  const allDates = sections.flatMap((s) => s.body.map((b) => b.cells[s.map.date ?? -1] ?? '')).filter(Boolean);
+  const order = dateOrder ?? detectDateOrder(allDates, 'dmy');
+
+  const pitch = linePitch(sections.flatMap((s) => s.body.map((b) => b.line)));
+
+  // gridToRows reads every section with the first section's columns, so
+  // re-lay each row onto that map.
+  const grid: string[][] = [];
+  const width = Math.max(...Object.values(map).map((v) => (v ?? 0) + 1));
+  for (const section of sections) {
+    for (const row of assembleRows(section.body, section.map, order, pitch)) {
+      const out = Array.from({ length: width }, () => '');
+      for (const [role, idx] of Object.entries(section.map) as Array<[ColumnRole, number]>) {
+        const target = map[role];
+        if (target !== undefined && row[idx]) out[target] = row[idx];
+      }
+      grid.push(out);
+    }
+  }
+  const result = gridToRows(grid, map, 0, { dateOrder: order, allowContinuation: () => false });
   return { ...result, headerFound: true };
+}
+
+/**
+ * The normal distance between two lines of one table row. Gaps of about half a
+ * line (a date centred between two narration lines) are not line spacing, so
+ * only gaps of at least 0.9 line heights count, and the lower quartile keeps
+ * the padding between rows out of it.
+ */
+function linePitch(lines: Line[]): number {
+  const gaps: number[] = [];
+  for (let k = 1; k < lines.length; k++) {
+    const a = lines[k - 1];
+    const b = lines[k];
+    const h = Math.max(a.h, b.h);
+    if (a.page === b.page && b.y - a.y >= h * 0.9) gaps.push(b.y - a.y);
+  }
+  if (gaps.length === 0) return 0;
+  gaps.sort((x, y) => x - y);
+  return gaps[Math.floor(gaps.length * 0.25)];
+}
+
+/**
+ * Give each wrapped narration line to its transaction.
+ *
+ * Lines are split into blocks wherever the vertical gap is clearly wider than
+ * the normal line spacing (the padding between table rows). A block with one
+ * dated line is one transaction, whether its narration starts above the date
+ * (cells centred vertically, as ICICI prints them) or below it. A block with
+ * several dated lines has no row padding: wrapped lines go to the nearest
+ * dated line when the block starts with narration (centred cells), otherwise
+ * to the dated line above them.
+ */
+function assembleRows(body: BodyLine[], map: ColumnMap, order: DateOrder, pitch: number): string[][] {
+  // mapHeader only accepts a header with a date and a description column.
+  const dateCol = map.date ?? 0;
+  const descCol = map.description ?? 0;
+  const refCol = map.reference;
+  const dated = body.map((b) => parseStatementDate(b.cells[dateCol] ?? '', order) !== null);
+  const usable = (b: BodyLine): boolean => b.textOnly && !FOOTER_TEXT.test(b.cells[descCol]) && !SKIP_DESCRIPTION.test(b.cells[descCol]);
+
+  // Blocks: consecutive lines on one page with no wide gap between them.
+  const blocks: number[][] = [];
+  for (let k = 0; k < body.length; k++) {
+    const prev = body[k - 1]?.line;
+    const cur = body[k].line;
+    const h = Math.max(cur.h, prev?.h ?? cur.h);
+    const gap = prev && prev.page === cur.page ? cur.y - prev.y : Infinity;
+    const sameBlock = gap <= Math.max(pitch * 1.35, h * 1.05) && gap <= h * 2.5;
+    if (sameBlock) blocks[blocks.length - 1].push(k);
+    else blocks.push([k]);
+  }
+
+  // owner[k] = index of the dated line that line k belongs to.
+  const owner: Array<number | null> = body.map((_, k) => (dated[k] ? k : null));
+  let lastAnchor: number | null = null;
+  for (const block of blocks) {
+    const anchors = block.filter((k) => dated[k]);
+    if (anchors.length === 0) {
+      // Narration that wrapped past the row padding, right under a transaction.
+      const first = body[block[0]].line;
+      const prev = lastAnchor !== null ? body[block[0] - 1]?.line : undefined;
+      const close = prev && prev.page === first.page && first.y - prev.y <= Math.max(first.h, prev.h) * 1.9;
+      if (close) for (const k of block) if (usable(body[k])) owner[k] = lastAnchor;
+      continue;
+    }
+    const centred = !dated[block[0]];
+    for (const k of block) {
+      if (dated[k] || !usable(body[k])) continue;
+      if (anchors.length === 1) {
+        owner[k] = anchors[0];
+      } else if (centred) {
+        const y = body[k].line.y;
+        let best = anchors[0];
+        for (const a of anchors) {
+          if (Math.abs(body[a].line.y - y) < Math.abs(body[best].line.y - y) - 0.01) best = a;
+        }
+        owner[k] = best;
+      } else {
+        const above = anchors.filter((a) => a < k);
+        owner[k] = above.length ? above[above.length - 1] : anchors[0];
+      }
+    }
+    lastAnchor = anchors[anchors.length - 1];
+  }
+
+  // One row per dated line; undated lines that belong to nobody pass through
+  // unchanged (gridToRows ignores them). Narration is kept in reading order.
+  const rows: string[][] = [];
+  for (let k = 0; k < body.length; k++) {
+    if (!dated[k]) {
+      if (owner[k] === null) rows.push(body[k].cells);
+      continue;
+    }
+    const members = body.map((_, j) => j).filter((j) => owner[j] === k);
+    const cells = [...body[k].cells];
+    cells[descCol] = joinDescription(members.map((j) => body[j].cells[descCol] ?? ''));
+    if (refCol !== undefined) {
+      cells[refCol] = members.map((j) => body[j].cells[refCol] ?? '').filter(Boolean).join(' ');
+    }
+    rows.push(cells);
+  }
+  return rows;
 }
 
 /** A canonical header word per role, so mapHeader can read spans back. */

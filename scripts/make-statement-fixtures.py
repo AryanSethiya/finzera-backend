@@ -8,12 +8,15 @@ Output: src/modules/statements/__tests__/fixtures/
   scanned-statement.pdf   page 1 as an image only (no text layer), for OCR
   sheet-statement.csv     SBI-style columns with a preamble above the header
   sheet-statement.xlsx / .xls   the same, converted with LibreOffice
+  centered-statement.pdf  ICICI-style: two-line headers, long remarks wrapped over
+                          3-4 lines with the date and amounts centred on them, credits
 
 All names, accounts and amounts are made up. Needs reportlab, Pillow,
 pdftoppm (poppler) and libreoffice. Run: python3 scripts/make-statement-fixtures.py
 """
 import csv
 import os
+import re
 import subprocess
 import tempfile
 
@@ -144,7 +147,95 @@ def draw_statement(path, encrypt=None, rows=None):
     c.save()
 
 
+CENTERED = [
+    # date, remarks, withdrawal, deposit (all made up)
+    ('04-12-2026', 'UPI/A N Other/XXother@okaxis/trf/SAMPLE BAN/600000000001/ICI0000aaaa1111bbbb2222cccc3333dddd', 25000.0, None),
+    ('04-12-2026', 'UPI/RAVI SHARM/XX0001@ybl/dinner/YES BANK L/600000000002/ICI0000aaaa1111bbbb2222cccc4444', None, 450.0),
+    ('05-12-2026', 'UPI/CORNER STO/XX0002@ptys/UPI/YES BANK L/600000000003/ICI0000aaaa1111bbbb2222cccc5555eeee', 100.0, None),
+    ('05-12-2026', 'UPI/FRUIT CART/XX0003@yespay/UPI/YES BANK L/600000000004/ICI0000aaaa1111bbbb2222cccc6666ffff', 150.0, None),
+    ('05-12-2026', 'UPI/TEA STALL/XX0004@pty/UPI/YES BANK P/600000000005/ICI0000aaaa1111bbbb2222cccc7777aaaa', 20.0, None),
+    ('05-12-2026', 'UPI/HOUSE OWNE/XX0005@ybl/rent/Kotak Mahi/600000000006/ICI0000aaaa1111bbbb2222cccc8888bbbb', 12333.0, None),
+    ('05-12-2026', 'UPI/POWER CO/XX.rzp@rxaxis/Electricity/AXIS BANK/600000000007/ICI0000aaaa1111bbbb2222cccc9999cccc', 640.0, None),
+    ('06-12-2026', 'UPI/Ms PRIYA K/XX0006@okaxis/Sent using/CANARA BAN/600000000008/ICI0000aaaa1111bbbb2222dddd0000', None, 1.0),
+    ('06-12-2026', 'UPI/SWEET SHOP/XX0007@pty/UPI/YES BANK P/600000000009/ICI0000aaaa1111bbbb2222dddd1111dddd', 68.0, None),
+    ('06-12-2026', 'UPI/JUICE BAR/XX0008@ybl/UPI/YES BANK L/600000000010/ICI0000aaaa1111bbbb2222dddd2222eeee', 25.0, None),
+    ('07-12-2026', 'UPI/FOOD COURT/XXfood@axisban/UPI/AXIS BANK/600000000011/ESB0000AAAA1111BBBB2222CCCC3333DDD', 68.0, None),
+    ('07-12-2026', 'UPI/MINI MART/XX0009@paytm/UPI/YES BANK L/600000000012/ICI0000aaaa1111bbbb2222dddd3333ffff', 20.0, None),
+    ('07-12-2026', 'UPI/A N Other/XXother@okaxis/mutual fun/SAMPLE BAN/600000000013/ICI0000aaaa1111bbbb2222dddd4444aaaa', 20000.0, None),
+    ('08-12-2026', 'UPI/AMIT VERMA/XX0010@axl/UPI/CENTRAL BA/600000000014/ICI0000aaaa1111bbbb2222dddd5555', None, 400.0),
+    ('09-12-2026', 'UPI/HOUSE OWNE/XX0005@ybl/UPI/Kotak Mahi/600000000015/ICI0000aaaa1111bbbb2222dddd6666bbbb', 993.0, None),
+    ('09-12-2026', 'UPI/RAVI SHARM/XX0001@ybl/UPI/YES BANK L/600000000016/ICI0000aaaa1111bbbb2222dddd7777', None, 300.0),
+    ('10-12-2026', 'UPI/CITY CHEMIS/XX0011@icici/UPI/ICICI Bank/600000000017/ICI0000aaaa1111bbbb2222dddd8888cccc', 1573.0, None),
+    ('11-12-2026', 'NEFT-UTIBN62026121100123-ACME TECH PVT LTD-SALARY DEC-0000000000123456', None, 52000.0),
+    ('13-12-2026', 'UPI/familyacct/XX0012@okicici/trf/HDFC BANK/600000000018/ICI0000aaaa1111bbbb2222dddd9999dddd', 20000.0, None),
+    ('14-12-2026', 'RFNDIndian Railways/IRCTC/REFUND/PNR 2456789012/600000000019', None, 812.5),
+]
+
+
+def draw_centered_statement(path):
+    """ICICI-style table: every cell is vertically centred in its row."""
+    c = canvas.Canvas(path, pagesize=A4)
+    w, h = A4
+    lh = 9  # line height
+    # left edges (text) / right edges (amounts)
+    X = {'sno': 24, 'vdate': 50, 'tdate': 100, 'chq': 150, 'rem': 195, 'wd': 400, 'dep': 470, 'bal': 560}
+    bal = 60000.00
+
+    def header():
+        c.setFont('Helvetica-Bold', 11)
+        c.drawString(24, h - 40, 'DETAILED STATEMENT')
+        c.setFont('Helvetica', 7)
+        c.drawString(24, h - 52, 'Transactions List - A N OTHER (INR) - XXXXXXXX9012')
+        top = h - 80
+        c.setFont('Helvetica-Bold', 7)
+        two = [('sno', 'S No.', None), ('vdate', 'Value', 'Date'), ('tdate', 'Transaction', 'Date'), ('chq', 'Cheque', 'Number'),
+               ('rem', 'Transaction Remarks', None), ('wd', 'Withdrawal Amount', '(INR )'), ('dep', 'Deposit Amount', '(INR )'), ('bal', 'Balance (INR', ')')]
+        for key, a, b in two:
+            right = key in ('wd', 'dep', 'bal')
+            draw = c.drawRightString if right else c.drawString
+            if b is None:
+                draw(X[key], top - lh / 2, a)
+            else:
+                draw(X[key], top, a)
+                draw(X[key], top - lh, b)
+        c.line(20, top - lh - 5, w - 20, top - lh - 5)
+        return top - lh - 18
+
+    y = header()
+    c.setFont('Helvetica', 7)
+    for i, (d, rem, wd, dep) in enumerate(CENTERED):
+        bal = round(bal - (wd or 0) + (dep or 0), 2)
+        # Wrap at '/' (or '-') like the bank does, about 34 characters a line.
+        parts, cur = [], ''
+        for tok in re.split(r'(?<=[/-])', rem):
+            if cur and len(cur) + len(tok) > 34:
+                parts.append(cur)
+                cur = ''
+            cur += tok
+        parts.append(cur)
+        height = lh * len(parts)
+        if y - height < 60:
+            c.showPage()
+            y = header()
+            c.setFont('Helvetica', 7)
+        mid = y - (height - lh) / 2
+        for k, part in enumerate(parts):
+            c.drawString(X['rem'], y - k * lh, part)
+        c.drawString(X['sno'], mid, str(i + 1))
+        c.drawString(X['vdate'], mid, d)
+        c.drawString(X['tdate'], mid, d)
+        c.drawString(X['chq'], mid, '-')
+        c.drawRightString(X['wd'], mid, f'{wd:,.2f}' if wd else '0.00')
+        c.drawRightString(X['dep'], mid, f'{dep:,.2f}' if dep else '0.00')
+        c.drawRightString(X['bal'], mid, f'{bal:,.2f}')
+        y -= height + 8
+    c.setFont('Helvetica', 6)
+    c.drawString(24, 40, 'Please call from your registered mobile number for any queries.')
+    c.save()
+
+
 def main():
+    draw_centered_statement(os.path.join(OUT, 'centered-statement.pdf'))
     text_pdf = os.path.join(OUT, 'text-statement.pdf')
     draw_statement(text_pdf)
     draw_statement(os.path.join(OUT, 'locked-statement.pdf'), encrypt='1234')

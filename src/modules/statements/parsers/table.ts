@@ -15,7 +15,7 @@ export type ColumnRole = 'date' | 'valueDate' | 'description' | 'debit' | 'credi
 
 const HEADER_PATTERNS: Array<[ColumnRole, RegExp]> = [
   ['valueDate', /^value\s*(date|dt)\.?$/i],
-  ['date', /^((txn|tran|trans|transaction|posting|post|book|entry)\.?\s*)?(date|dt)\.?$|^date$/i],
+  ['date', /^((txn|tran|trans|transaction|posting|post|book|entry)\.?\s*)?(date|dt)\.?$|^date$|^date\s*(&|and|\/)\s*time$/i],
   ['balance', /balance|bal\.?$/i],
   ['debit', /withdraw|debit|^dr\.?$|^dr\.?\s*amount|paid\s*out|money\s*out|^outflow/i],
   ['credit', /deposit|credit|^cr\.?$|^cr\.?\s*amount|paid\s*in|money\s*in|^inflow/i],
@@ -59,8 +59,8 @@ export function findHeader(grid: string[][], scanRows = 80): { rowIndex: number;
   return null;
 }
 
-const SKIP_DESCRIPTION = /^(opening|closing)\s+balance|^balance\s+(b\/?f|c\/?f|brought|carried)|^b\/?f$|^c\/?f$|brought\s+forward|carried\s+forward|^total/i;
-const FOOTER_TEXT = /page\s*\d+(\s*of\s*\d+)?|contd\.?|continued|end of statement|computer generated|this is a system|statement summary|generated on|^\*+/i;
+export const SKIP_DESCRIPTION = /^(opening|closing)\s+balance|^balance\s+(b\/?f|c\/?f|brought|carried)|^b\/?f$|^c\/?f$|brought\s+forward|carried\s+forward|^total/i;
+export const FOOTER_TEXT = /page\s*\d+(\s*of\s*\d+)?|contd\.?|continued|end of statement|computer generated|this is a system|statement summary|generated on|^\*+/i;
 
 const cell = (row: string[], idx: number | undefined): string =>
   idx === undefined ? '' : String(row[idx] ?? '').replace(/\s+/g, ' ').trim();
@@ -76,9 +76,23 @@ interface Draft {
   reference: string;
 }
 
+/** Join wrapped narration lines: no space after a line that ended in - or /. */
+export function joinDescription(parts: string[]): string {
+  return parts
+    .map((p) => p.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .reduce((acc, part) => (acc && /[-/]$/.test(acc) ? acc + part : acc ? `${acc} ${part}` : part), '');
+}
+
 export interface TableResult {
   rows: StatementRow[];
   warnings: string[];
+}
+
+/** A row whose money columns are all present and zero (a real "no money" line). */
+function bothZero(d: Draft): boolean {
+  const vals = [d.debit, d.credit, d.amount].filter((v): v is NonNullable<typeof v> => v !== null);
+  return vals.length > 0 && vals.every((v) => Number(v.value) === 0);
 }
 
 function signedBalance(b: NonNullable<ReturnType<typeof parseAmount>>): number {
@@ -139,13 +153,11 @@ export function gridToRows(
   const rows: StatementRow[] = [];
   let prevBalance: number | null = null;
   let mismatches = 0;
+  let noAmount = 0;
 
   for (const d of drafts) {
     // Wrapped narrations: no space after a line that ended in - or /.
-    const description = d.description
-      .reduce((acc, part) => (acc && /[-/]$/.test(acc) ? acc + part : acc ? `${acc} ${part}` : part), '')
-      .replace(/\s+/g, ' ')
-      .trim();
+    const description = joinDescription(d.description);
     const balance = d.balance ? signedBalance(d.balance) : null;
 
     let value: string | null = null;
@@ -165,10 +177,19 @@ export function gridToRows(
       else if (/^(dr|d|debit|withdrawal)\b/.test(d.drcr)) type = 'expense';
       else if (d.amount.sign === -1) type = 'expense';
       else if (d.amount.sign === 1) type = 'income';
+      // Payment-app statements (Google Pay, PhonePe, Paytm) say it in words.
+      else if (/^(received from|money received|refund|cashback)\b/i.test(description)) type = 'income';
+      else if (/^(paid to|sent to|money sent|paid for)\b/i.test(description)) type = 'expense';
     }
 
     if (!value) {
-      if (SKIP_DESCRIPTION.test(description) && balance !== null) prevBalance = balance;
+      if (SKIP_DESCRIPTION.test(description)) {
+        if (balance !== null) prevBalance = balance;
+      } else if (!bothZero(d)) {
+        // A dated line we could not read an amount from. Say so: a row that
+        // disappears without a word is worse than one flagged for checking.
+        noAmount++;
+      }
       continue; // opening balance line, or a row with no money
     }
     if (SKIP_DESCRIPTION.test(description)) continue;
@@ -213,6 +234,9 @@ export function gridToRows(
 
   if (mismatches > 0) {
     warnings.push(`${mismatches} row(s) did not match the running balance. Check their amounts.`);
+  }
+  if (noAmount > 0) {
+    warnings.push(`${noAmount} dated line(s) had no amount we could read and were left out. Compare the row count with your statement.`);
   }
   return { rows, warnings };
 }

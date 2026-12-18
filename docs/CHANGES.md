@@ -6,6 +6,34 @@ point at the commit that introduced the change.
 
 ---
 
+## 2026-12-19 — Statement PDFs no longer lose rows
+
+### 1. Narration centred around the date stays with its own row
+
+| | |
+|---|---|
+| **Before** | The PDF table reader glued every undated line onto the transaction *above* it. Banks like ICICI centre each cell vertically, so a long remark wraps over three or four lines with the date and amounts on the middle line. The first line of every remark was glued onto the previous transaction (each narration ended with the start of the next payee's remark), and the header, split over three lines (`Value` / `Date`, `Withdrawal Amount` / `(INR )`, with `Transaction Remarks` between them), was only read when it fitted on two. A 20-row statement imported as 14 rows, with no warning. |
+| **Change** | `parsers/layout.ts`: the header may span up to three lines. Body lines are split into blocks wherever the gap is wider than the normal line spacing (the padding between table rows); a block with one dated line is one transaction, whether its narration starts above or below the date. In a block with several dated lines (no row padding), wrapped lines go to the nearest dated line when the block starts with narration (centred cells), and to the line above otherwise (HDFC/SBI style). Footer lines are never attached. A time printed under the date (`10:55 AM`) no longer stops the line from being read as narration. |
+| **Why** | Every transaction on the statement is imported, with its own narration, so merchants and categories are right. Tested with a new ICICI-style fixture (`centered-statement.pdf`: 20 rows, 6 credits, two pages, footer), with and without row padding; the existing statements read exactly as before. |
+
+### 2. A row that cannot be read is reported, not dropped
+
+| | |
+|---|---|
+| **Before** | `gridToRows` skipped any dated line whose amount it could not read, without saying so. |
+| **Change** | Such lines are counted and the import shows "N dated line(s) had no amount we could read and were left out". Lines whose money columns are all `0.00` are still skipped quietly. |
+| **Why** | A missing row is now visible in the app before importing, instead of discovered later in the totals. |
+
+### 3. Three-decimal amounts and payment-app statements
+
+| | |
+|---|---|
+| **Before** | Amounts with three decimals (Indian Bank's Excel export prints balances like `20097.260 CR`) did not parse, so the running balance check was off. Google Pay style statements (`Date & time`, `Paid to …` / `Received from …`, `₹80` with no decimals) read as a single row. |
+| **Change** | `parseAmount` accepts up to three decimals and rounds to two. The header `Date & time` is a date column; when a row has no debit/credit column, sign or balance, `Received from` / `Refund` / `Cashback` mean money in and `Paid to` / `Sent to` money out. `extractMerchant` takes the name after `Paid to` / `Received from`. |
+| **Why** | Indian Bank exports read with every balance checked, and a month of Google Pay history reads every payment, matching the statement's own totals (self transfers aside). |
+
+---
+
 ## 2026-12-19 — Import any bank statement, with review of unsure categories
 
 ### 1. Upload the statement the bank gives you
