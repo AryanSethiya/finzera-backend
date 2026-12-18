@@ -20,6 +20,7 @@ import { SQLValidator } from './sql-validator.js';
 import { SQLExecutor } from './sql-executor.js';
 import { AnalystAgent, type AnalystInsight } from './analyst-agent.js';
 import { ProactiveAgent } from './proactive-agent.js';
+import { TemplatePipeline } from './templates/template-pipeline.js';
 import { NL2SQLEventPublisher } from '../../../queues/nl2sql-publisher.js';
 import { config } from '@config/index.js';
 import { logger } from '@utils/logger.js';
@@ -37,6 +38,8 @@ export interface OrchestratorResult extends NL2SQLResponse {
   cacheType?: 'exact' | 'semantic';
   latencyMs: number;
   fallbackUsed?: boolean;
+  /** Which path produced the answer */
+  path?: 'template' | 'freeform' | 'rule_based';
   attemptCount: number;
   suggestions?: string[];
   tokenCount?: number;
@@ -59,6 +62,7 @@ export class OrchestratorAgent {
   private analystAgent: AnalystAgent;
   private proactiveAgent: ProactiveAgent;
   private eventPublisher: NL2SQLEventPublisher;
+  private templatePipeline: TemplatePipeline | null;
 
   private readonly maxRetries = config.nl2sql.maxRetries;
   private readonly baseRetryDelay = 500; // ms
@@ -75,6 +79,8 @@ export class OrchestratorAgent {
     this.analystAgent = new AnalystAgent();
     this.proactiveAgent = new ProactiveAgent();
     this.eventPublisher = new NL2SQLEventPublisher();
+    this.templatePipeline =
+      config.nl2sql.templatesEnabled && config.llm.provider === 'ollama' ? new TemplatePipeline() : null;
   }
 
   /**
@@ -142,6 +148,13 @@ export class OrchestratorAgent {
 
       if (classification.intent === Intent.UNSUPPORTED) {
         throw new Error('Query intent could not be determined. Please rephrase your question.');
+      }
+
+      // STEP 2b: Template path (intent + JSON slots -> parameterized SQL).
+      // Falls through to free-form SQL generation when it is not confident.
+      const templateResult = await this.tryTemplatePath(query, workspaceId, userId, traceId, startTime);
+      if (templateResult) {
+        return templateResult;
       }
 
       // STEP 3: Enrich query (extract entities, resolve dates)
@@ -217,6 +230,7 @@ export class OrchestratorAgent {
             latencyMs: Date.now() - startTime,
             tokenCount: sqlResult.tokenCount,
             attemptCount,
+            path: 'freeform',
             suggestions,
             metadata: {
               insight: insight.insight,
@@ -301,6 +315,62 @@ export class OrchestratorAgent {
   }
 
   /**
+   * Run the template path. Returns null to fall back to free-form SQL.
+   */
+  private async tryTemplatePath(
+    query: string,
+    workspaceId: string,
+    userId: string,
+    traceId: string,
+    startTime: number
+  ): Promise<OrchestratorResult | null> {
+    if (!this.templatePipeline) return null;
+
+    let outcome;
+    try {
+      outcome = await this.templatePipeline.run(query, workspaceId);
+    } catch (error) {
+      logger.warn({ traceId, error }, 'Template path threw, falling back to free-form SQL');
+      return null;
+    }
+
+    if (outcome.status !== 'ok') {
+      logger.debug({ traceId, reason: outcome.reason }, 'Template path fell back to free-form SQL');
+      return null;
+    }
+
+    const result: OrchestratorResult = {
+      sql: outcome.sql,
+      explanation: outcome.explanation,
+      data: outcome.data,
+      cacheHit: false,
+      latencyMs: Date.now() - startTime,
+      attemptCount: outcome.attempts,
+      path: 'template',
+      suggestions: [],
+    };
+
+    await this.cacheResult(query, workspaceId, result);
+    await this.conversationStore.addToHistory(userId, {
+      timestamp: new Date().toISOString(),
+      userQuery: query,
+      aiResponse: { sql: result.sql, explanation: result.explanation },
+      executionResult: { success: true, rowCount: outcome.data.length },
+    });
+    await this.eventPublisher.logSQLExecuted(
+      workspaceId,
+      userId,
+      result.sql,
+      traceId,
+      result.latencyMs,
+      outcome.data.length
+    );
+
+    logger.info({ traceId, intent: outcome.slots.intent, latencyMs: result.latencyMs }, 'Answered via template path');
+    return result;
+  }
+
+  /**
    * Check both exact and semantic caches
    */
   private async checkCaches(
@@ -382,6 +452,7 @@ export class OrchestratorAgent {
         latencyMs: 0,
         attemptCount: this.maxRetries,
         fallbackUsed: true,
+        path: 'rule_based',
       };
 
       // Cache the fallback result

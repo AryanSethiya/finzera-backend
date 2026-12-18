@@ -83,6 +83,8 @@ export const config = {
     maxHistory: env.NL2SQL_MAX_HISTORY,
     enableAnalyst: env.NL2SQL_ENABLE_ANALYST,
     enableSuggestions: env.NL2SQL_ENABLE_SUGGESTIONS,
+    templatesEnabled: env.NL2SQL_TEMPLATES_ENABLED,
+    templateAttempts: env.NL2SQL_TEMPLATE_ATTEMPTS,
   },
   alerting: {
     slackWebhookUrl: env.SLACK_WEBHOOK_URL,

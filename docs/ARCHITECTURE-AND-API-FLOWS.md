@@ -628,6 +628,7 @@ sequenceDiagram
   participant Exact as ExactCache Redis
   participant Sem as SemanticCache pgvector
   participant Intent as IntentClassifier
+  participant Tpl as TemplatePipeline
   participant Gen as SQLGenerator
   participant Val as SQLValidator
   participant Ex as SQLExecutor
@@ -646,6 +647,10 @@ sequenceDiagram
     else miss
       O->>Intent: classify
       Intent-->>O: nl2sql / chat / security / unsupported
+      O->>Tpl: template path (dates in code, slots as JSON)
+      alt template answered
+        Tpl-->>O: rows from parameterized SQL
+      else fell back
       O->>Gen: enrich + schema RAG + examples + history
       loop retries
         Gen->>Val: validate
@@ -653,6 +658,7 @@ sequenceDiagram
       end
       alt all retries fail
         O->>FB: rule-based Drizzle queries
+      end
       end
     end
   end
@@ -671,6 +677,7 @@ sequenceDiagram
 | Query enricher | [`ai/query-enricher.ts`](../src/modules/nl2sql/ai/query-enricher.ts) | Deterministic dates/entities for small local models |
 | Schema RAG | [`ai/schema-retriever.ts`](../src/modules/nl2sql/ai/schema-retriever.ts) | Ground model on real columns |
 | Example RAG | [`ai/example-retriever.ts`](../src/modules/nl2sql/ai/example-retriever.ts) | Few-shot accuracy; feedback grows pool |
+| Template path | [`ai/templates/`](../src/modules/nl2sql/ai/templates/) | Model only picks an intent and fills slots as JSON (Ollama `format` + Zod); dates resolved and names matched in code; code builds parameterized, workspace-scoped SQL in a read-only transaction. Falls back to free-form SQL when unsure. Ollama only; `NL2SQL_TEMPLATES_ENABLED` |
 | SQL generator | [`ai/sql-generator.ts`](../src/modules/nl2sql/ai/sql-generator.ts) | Core NL→SQL with retry context |
 | Validator | [`ai/sql-validator.ts`](../src/modules/nl2sql/ai/sql-validator.ts) | SELECT-only, blocklists, EXPLAIN, LIMIT 100, inject workspace filter |
 | Executor | [`ai/sql-executor.ts`](../src/modules/nl2sql/ai/sql-executor.ts) | Second keyword guard + require workspace UUID in SQL text |
@@ -694,6 +701,7 @@ Isolation is **application regex**, not Postgres RLS or a read-only DB role. Tre
 |---|---|
 | [`scripts/seed-nl2sql-examples.ts`](../scripts/seed-nl2sql-examples.ts) | Global verified few-shot examples with embeddings |
 | [`scripts/seed-schema-embeddings.ts`](../scripts/seed-schema-embeddings.ts) | Per-workspace schema embeddings for RAG |
+| [`scripts/eval-nl2sql-templates.ts`](../scripts/eval-nl2sql-templates.ts) | Scores the template path on a fixed question set with the local model; run before and after prompt/model changes |
 
 Required after migration `0003` (vectors truncated/reset).
 

@@ -93,6 +93,13 @@ const envSchema = z.object({
   NL2SQL_MAX_HISTORY: z.coerce.number().default(10),
   NL2SQL_ENABLE_ANALYST: z.coerce.boolean().default(false),
   NL2SQL_ENABLE_SUGGESTIONS: z.coerce.boolean().default(false),
+  // Template path: model fills intent + slots as JSON, code builds parameterized SQL.
+  // Parsed explicitly because z.coerce.boolean() turns the string "false" into true.
+  NL2SQL_TEMPLATES_ENABLED: z
+    .enum(['true', 'false', '1', '0'])
+    .default('true')
+    .transform((v) => v === 'true' || v === '1'),
+  NL2SQL_TEMPLATE_ATTEMPTS: z.coerce.number().int().min(1).max(5).default(2),
 
   // Alerting
   SLACK_WEBHOOK_URL: optionalUrl,
