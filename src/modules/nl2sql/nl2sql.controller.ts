@@ -10,7 +10,7 @@ import { desc, eq, sql } from 'drizzle-orm';
 import { nl2sqlAnalytics } from '@db/schema/core.js';
 import { NL2SQLEventPublisher } from '../../queues/nl2sql-publisher.js';
 import { AuthRequest } from '../../core/middleware/auth.js';
-import { assertNl2sqlQuota } from '../billing/plan-quotas.js';
+import { reserveNl2sqlQuota } from '../billing/plan-quotas.js';
 
 export class NL2SQLController {
   private orchestrator: OrchestratorAgent | null = null;
@@ -55,16 +55,23 @@ export class NL2SQLController {
       throw new HttpError(401, 'MISSING_WORKSPACE', 'Workspace ID not found in token');
     }
 
-    const quota = await assertNl2sqlQuota(workspaceId);
+    // Counts this request now (atomically), so parallel requests cannot all pass.
+    const quota = await reserveNl2sqlQuota(workspaceId);
 
-    logger.info({ workspaceId, userId, query, quota }, 'Processing AI NL2SQL query');
+    logger.info({ workspaceId, userId, query, quota: { plan: quota.plan, used: quota.used, limit: quota.limit } }, 'Processing AI NL2SQL query');
 
-    // Execute through Orchestrator (handles Cache, Intent, RAG, and AI generation)
+    // Execute through Orchestrator (handles Cache, Intent, RAG, and AI generation).
+    // A failed query still counts: the model work was already spent.
     const result = await this.getOrchestrator().execute({
       query,
       workspaceId,
       userId: userId || 'anonymous',
     });
+
+    // Cached answers are free, so they do not use up quota.
+    if (result.cacheHit) {
+      await quota.refund();
+    }
 
     res.json({
       success: true,
@@ -80,7 +87,7 @@ export class NL2SQLController {
         tokenCount: result.tokenCount,
         quota: {
           plan: quota.plan,
-          used: quota.used + (result.cacheHit ? 0 : 1),
+          used: quota.used - (result.cacheHit ? 1 : 0),
           limit: quota.limit,
         },
       }

@@ -551,7 +551,7 @@ Requires JWT + workspace. Feature flag `ENABLE_NL2SQL`.
 | **Response** | `{ success, data, sql, explanation, suggestions, metadata: { cacheHit, cacheType, latencyMs, fallbackUsed, tokenCount, quota } }` |
 | **Why** | **Core product:** natural-language finance Q&A |
 
-Quota: counts today’s UTC rows in `nl2sql_analytics` for the workspace plan. Cache hits reported without incrementing response `used` by design; see gaps if analytics inserts are not flowing.
+Quota: atomic Redis counter per workspace per UTC day ([`billing/quota-counter.ts`](../src/modules/billing/quota-counter.ts)); cache hits are refunded; falls back to counting `nl2sql_analytics` if Redis is down.
 
 #### `GET /nl2sql/history`
 
@@ -692,8 +692,9 @@ sequenceDiagram
 3. **Prompt constraints** — SELECT only, always filter workspace, LIMIT 100.
 4. **SQLValidator** — keyword/pattern blocklists, SELECT/WITH start, EXPLAIN, force LIMIT, inject/check `workspace_id`.
 5. **SQLExecutor** — keyword re-check; refuse if tenant UUID string absent.
+6. **Read-only role + RLS** — [`ai/readonly-runner.ts`](../src/modules/nl2sql/ai/readonly-runner.ts) runs all NL2SQL SQL (and the EXPLAIN check) in a `READ ONLY` transaction with `statement_timeout`, as `finzera_nl2sql_ro` (`SET LOCAL ROLE`). That role can only SELECT `transactions`, `categories`, `accounts`, and RLS limits rows to `app.workspace_id`. Single statement only; `set_config`/`pg_*`/`dblink` blocked (and `set_config` EXECUTE revoked in migration `0004`).
 
-Isolation is **application regex**, not Postgres RLS or a read-only DB role. Treat NL2SQL as the highest-risk surface for cross-tenant mistakes.
+Isolation is enforced by **Postgres** (role grants + RLS) on top of the application checks. Apply migration `0004` before deploying. See [CHANGES.md](./CHANGES.md).
 
 ### 7.4 Seed scripts
 

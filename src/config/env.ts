@@ -113,6 +113,9 @@ const envSchema = z.object({
   // Template path: model fills intent + slots as JSON, code builds parameterized SQL.
   NL2SQL_TEMPLATES_ENABLED: envBool(true),
   NL2SQL_TEMPLATE_ATTEMPTS: z.coerce.number().int().min(1).max(5).default(2),
+  // Postgres role that model SQL runs as (migration 0004). Empty = disabled (not for production).
+  NL2SQL_READONLY_ROLE: z.string().regex(/^([a-z_][a-z0-9_]{0,62})?$/).default('finzera_nl2sql_ro'),
+  NL2SQL_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(100).max(60000).default(5000),
 
   // Alerting
   SLACK_WEBHOOK_URL: optionalUrl,

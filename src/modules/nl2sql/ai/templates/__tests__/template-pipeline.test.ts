@@ -143,9 +143,16 @@ describe('TemplatePipeline', () => {
   });
 
   it('falls back when the model picks an account the question never mentions', async () => {
-    const { p } = pipeline({ intent: 'balance', account: 'Checking' });
-    const planned = await p.plan('balance in my HDFC savings account', WS);
+    const { p } = pipeline({ intent: 'total', account: 'Checking' });
+    const planned = await p.plan('how much did I spend from HDFC savings', WS);
     expect(planned).toMatchObject({ status: 'fallback', reason: expect.stringContaining('not mentioned') });
+  });
+
+  it('balance with a guessed account shows all accounts instead', async () => {
+    const { p } = pipeline({ intent: 'balance', account: 'Checking' });
+    const planned = await p.plan('what is my account balance?', WS);
+    if (planned.status === 'ok') expect(planned.built.params).toEqual([WS]);
+    else throw new Error(planned.reason);
   });
 
   it('resolves the account', async () => {

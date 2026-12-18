@@ -12,6 +12,12 @@ export class NL2SQLEventPublisher {
   private channel: Channel | null = null;
   private connected = false;
   private queueBuffer: Array<{ queue: string; message: Buffer }> = [];
+  /**
+   * Nothing gives the API's publishers a channel yet, so without a cap every
+   * NL2SQL request grew this buffer forever (a slow memory leak). Keep only
+   * the newest events.
+   */
+  private static readonly MAX_BUFFER = 1000;
 
   /**
    * Initialize publisher with channel
@@ -34,6 +40,9 @@ export class NL2SQLEventPublisher {
         queue: event.eventType,
         message: Buffer.from(JSON.stringify(event)),
       });
+      if (this.queueBuffer.length > NL2SQLEventPublisher.MAX_BUFFER) {
+        this.queueBuffer.splice(0, this.queueBuffer.length - NL2SQLEventPublisher.MAX_BUFFER);
+      }
       return;
     }
 

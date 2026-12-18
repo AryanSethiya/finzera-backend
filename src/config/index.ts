@@ -85,6 +85,8 @@ export const config = {
     enableSuggestions: env.NL2SQL_ENABLE_SUGGESTIONS,
     templatesEnabled: env.NL2SQL_TEMPLATES_ENABLED,
     templateAttempts: env.NL2SQL_TEMPLATE_ATTEMPTS,
+    readonlyRole: env.NL2SQL_READONLY_ROLE,
+    statementTimeoutMs: env.NL2SQL_STATEMENT_TIMEOUT_MS,
   },
   alerting: {
     slackWebhookUrl: env.SLACK_WEBHOOK_URL,

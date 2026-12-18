@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@db/connection.js', () => ({
   db: {
     execute: vi.fn().mockResolvedValue([]),
+    transaction: vi.fn(async (fn: (tx: { execute: () => Promise<unknown[]> }) => unknown) =>
+      fn({ execute: vi.fn().mockResolvedValue([]) })
+    ),
   },
 }));
 

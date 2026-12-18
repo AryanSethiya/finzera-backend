@@ -7,8 +7,8 @@
  * orchestrator can hand the question to the free-form SQL generator.
  */
 
-import { sql, type SQL } from 'drizzle-orm';
-import { db } from '@db/connection.js';
+import type { SQL } from 'drizzle-orm';
+import { runReadOnlyAsTenant } from '../readonly-runner.js';
 import { logger } from '@utils/logger.js';
 import { defaultTrendRange, resolveDates, type ResolvedRange } from './date-resolver.js';
 import {
@@ -37,18 +37,8 @@ export type TemplateOutcome =
 export interface TemplateDeps {
   loadEntities: (workspaceId: string) => Promise<WorkspaceEntities>;
   extractor: Pick<SlotExtractor, 'extract'>;
-  run: (query: SQL) => Promise<Record<string, unknown>[]>;
+  run: (query: SQL, workspaceId: string) => Promise<Record<string, unknown>[]>;
   now: () => Date;
-}
-
-/** Read-only transaction with a statement timeout. */
-export async function runReadOnly(query: SQL): Promise<Record<string, unknown>[]> {
-  return db.transaction(async (tx) => {
-    await tx.execute(sql`SET TRANSACTION READ ONLY`);
-    await tx.execute(sql`SET LOCAL statement_timeout = 5000`);
-    const rows = await tx.execute(query);
-    return (Array.isArray(rows) ? rows : []) as Record<string, unknown>[];
-  });
 }
 
 // Follow-ups lean on the previous turn, which templates cannot see.
@@ -72,7 +62,7 @@ export class TemplatePipeline {
     this.deps = {
       loadEntities: deps.loadEntities ?? loadWorkspaceEntities,
       extractor: deps.extractor ?? new SlotExtractor(),
-      run: deps.run ?? runReadOnly,
+      run: deps.run ?? ((query, workspaceId) => runReadOnlyAsTenant(workspaceId, query)),
       now: deps.now ?? (() => new Date()),
     };
   }
@@ -136,7 +126,12 @@ export class TemplatePipeline {
       // the model mapping "HDFC Savings" onto whatever account happens to exist.
       const chosen = account;
       if (!acctMentions.some((m) => m.entity.id === chosen.id)) {
-        return fallback(`account "${account.name}" is not mentioned in the question`);
+        // "What is my account balance?" means all accounts; anywhere else a
+        // guessed account would silently filter the answer, so hand it off.
+        if (slots.intent !== 'balance') {
+          return fallback(`account "${account.name}" is not mentioned in the question`);
+        }
+        account = null;
       }
     } else {
       const exact = acctMentions.filter((m) => m.score === 1);
@@ -186,7 +181,7 @@ export class TemplatePipeline {
     }
 
     try {
-      const data = await this.deps.run(planned.built.query);
+      const data = await this.deps.run(planned.built.query, workspaceId);
       return {
         status: 'ok',
         sql: planned.built.display,

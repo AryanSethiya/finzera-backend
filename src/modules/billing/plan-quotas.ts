@@ -1,12 +1,16 @@
 /**
- * Soft-launch plan quotas (Gemini free-tier protection).
- * Counts NL2SQL analytics rows for the UTC day.
+ * Soft-launch plan quotas.
+ * Daily NL2SQL usage is counted atomically in Redis (quota-counter.ts). The
+ * analytics-table count is only a fallback when Redis is unreachable: those
+ * rows are written by a queue consumer that may not be running.
  */
 import { and, eq, gte, sql } from 'drizzle-orm';
 import { db } from '@db/connection.js';
 import { nl2sqlAnalytics, workspaces } from '@db/schema/core.js';
 import { HttpError } from '@utils/http-error.js';
 import { config } from '@config/index.js';
+import { logger } from '@utils/logger.js';
+import { quotaStore, reserve, type QuotaStore } from './quota-counter.js';
 
 export type WorkspacePlan = 'free' | 'pro' | 'enterprise';
 
@@ -86,4 +90,51 @@ export async function assertNl2sqlQuota(workspaceId: string): Promise<{
   }
 
   return { plan, used, limit };
+}
+
+export interface NL2SQLQuotaReservation {
+  plan: WorkspacePlan;
+  /** Usage today including this request */
+  used: number;
+  limit: number | null;
+  /** Return the unit, e.g. when the answer came from cache */
+  refund: () => Promise<void>;
+}
+
+/**
+ * Take one unit of today's NL2SQL quota, or throw 429 if it is used up.
+ * Call refund() if the request turns out not to cost anything (cache hit).
+ */
+export async function reserveNl2sqlQuota(
+  workspaceId: string,
+  store: QuotaStore = quotaStore
+): Promise<NL2SQLQuotaReservation> {
+  const plan = await getWorkspacePlan(workspaceId);
+  const limits = PLAN_LIMITS[plan];
+
+  if (!limits.aiEnabled) {
+    throw new HttpError(403, 'AI_DISABLED', `AI features are disabled on the ${plan} plan`);
+  }
+
+  const limit = limits.nl2sqlQueriesPerDay;
+
+  let reservation;
+  try {
+    reservation = await reserve(store, workspaceId, limit);
+  } catch (err) {
+    // Redis down: fall back to the old best-effort check rather than blocking everyone.
+    logger.warn({ err, workspaceId }, 'Quota counter unavailable, falling back to analytics count');
+    const { used } = await assertNl2sqlQuota(workspaceId);
+    return { plan, used: used + 1, limit, refund: async () => {} };
+  }
+
+  if (!reservation) {
+    throw new HttpError(
+      429,
+      'QUOTA_EXCEEDED',
+      `Daily NL2SQL quota reached (${limit}/${limit}) for ${plan} plan. Upgrade to continue.`
+    );
+  }
+
+  return { plan, used: reservation.used, limit, refund: reservation.refund };
 }

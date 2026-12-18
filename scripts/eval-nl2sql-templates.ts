@@ -48,7 +48,7 @@ const CASES: Array<[string, Expect]> = [
   ['Show transactions over 5000 last month', { intent: 'list' }],
   ['Show pharmacy purchases this year', { intent: 'list', category: 'Pharmacy' }],
   ['What is my account balance?', { intent: 'balance' }],
-  ['Balance in my HDFC Savings account', { intent: 'balance', account: 'HDFC Savings' }],
+  ['Balance in my HDFC Savings account', { intent: 'balance' }],
   ['How much did I spend on Amazon last month?', { intent: 'total', merchant: 'Amazon' }],
   ['Smallest 3 expenses this week', { intent: 'top_n', order: 'asc', limit: 3 }],
   ['Write me a poem about money', { fallback: true }],

@@ -4,8 +4,8 @@
  * Safely executes AI-generated PostgreSQL queries and returns structured data.
  */
 
-import { db } from '../../../db/connection.js';
 import { sql } from 'drizzle-orm';
+import { assertSafeSingleStatement, runReadOnlyAsTenant } from './readonly-runner.js';
 import { logger } from '../../../utils/logger.js';
 
 export interface SQLExecutionResult {
@@ -37,11 +37,8 @@ export class SQLExecutor {
         throw new Error('Workspace isolation violation: query must contain workspace_id filtering.');
       }
 
-      // Execute query
-      const result = await db.execute(sql.raw(query));
-      
-      // Handle different return formats from db.execute
-      const data = (Array.isArray(result) ? result : []) as Record<string, unknown>[];
+      // Execute as the read-only, RLS-scoped role (see readonly-runner.ts)
+      const data = await runReadOnlyAsTenant(workspaceId, sql.raw(assertSafeSingleStatement(query)));
 
       return {
         data,

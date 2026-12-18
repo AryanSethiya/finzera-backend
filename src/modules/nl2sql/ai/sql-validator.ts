@@ -9,7 +9,7 @@
  * - Dangerous operation detection
  */
 
-import { db } from '@db/connection.js';
+import { assertSafeSingleStatement, runReadOnlyAsTenant } from './readonly-runner.js';
 import { sql } from 'drizzle-orm';
 import { logger } from '@utils/logger.js';
 import { NL2SQLEventPublisher } from '../../../queues/nl2sql-publisher.js';
@@ -109,7 +109,7 @@ export class SQLValidator {
       }
 
       // STEP 4: Syntax validation via EXPLAIN
-      const syntaxValid = await this.validateSyntax(query);
+      const syntaxValid = await this.validateSyntax(query, workspaceId);
       if (!syntaxValid.valid) {
         return {
           isValid: false,
@@ -204,9 +204,10 @@ export class SQLValidator {
   /**
    * Validate SQL syntax using EXPLAIN
    */
-  private async validateSyntax(query: string): Promise<{ valid: boolean; error?: string }> {
+  private async validateSyntax(query: string, workspaceId: string): Promise<{ valid: boolean; error?: string }> {
     try {
-      await db.execute(sql`EXPLAIN ${sql.raw(query)}`);
+      const single = assertSafeSingleStatement(query);
+      await runReadOnlyAsTenant(workspaceId, sql`EXPLAIN ${sql.raw(single)}`);
       return { valid: true };
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
