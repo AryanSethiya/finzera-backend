@@ -51,8 +51,6 @@ test-ai.ts
 skills.md
 memory/
 
-# Documentation
-docs/
 
 # Package lock (optional - include if you use npm, ignore for pnpm/yarn)
 # package-lock.json
